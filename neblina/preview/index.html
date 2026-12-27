@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neblina para FM-1</title>
+<style>
+:root{--ground:#0b0b0c;--case:#19191b;--line:#343438;--ink:#ecebe8;--soft:#a3a29d;--ember:#ff8a5c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;
+ min-height:100vh;display:grid;place-items:center;padding:24px 16px}
+main{width:min(680px,100%)}
+.top{display:flex;gap:24px;align-items:stretch;background:var(--case);padding:20px;border-radius:10px 10px 0 0}
+canvas{width:min(300px,50%);aspect-ratio:1;image-rendering:pixelated;background:#000;border-radius:3px;align-self:start}
+.side{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;gap:12px}
+.knob{display:grid;grid-template-columns:1fr 40px 40px;gap:6px;align-items:center}
+button{font:inherit;color:var(--ink);background:#28282b;border:1px solid var(--line);border-radius:5px;cursor:pointer;touch-action:none}
+.knob button{height:32px}
+button:hover{border-color:var(--soft)}
+button:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+.pads{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;background:var(--case);padding:0 20px 16px}
+.pads button{min-height:44px;font-size:12px;padding:2px;line-height:1.2}
+.pads button.on{border-color:var(--ember);color:var(--ember)}
+.pads .play{background:var(--ink);color:#111;font-weight:700}
+.pads .play.on{background:var(--ember);color:#111}
+.keys{position:relative;height:130px;background:var(--case);padding:0;border-radius:0 0 10px 10px;overflow:hidden}
+.keys button{position:absolute;top:0;padding:0;border-radius:0 0 4px 4px}
+.keys .w{height:100%;background:#e3e1dc;border-color:#8d8b86}
+.keys .b{height:60%;background:#141416;z-index:1}
+.keys .on{background:var(--ember)}
+p{color:var(--soft);max-width:62ch;margin:16px 0 0}
+@media(max-width:560px){.top{flex-direction:column;align-items:center}canvas{width:100%;max-width:300px;align-self:center}.side{width:100%}.pads{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><canvas id="lcd" width="240" height="240" role="img" aria-label="Tela do FM-1"></canvas><div class="side" id="knobs"></div></div>
+<div class="pads" id="pads"></div>
+<div class="keys" id="keys"></div>
+<p>Aperte PLAY. Teclas brancas tocam a melodia sempre na escala da música; pretas tocam acordes. No computador, use A S D F G H J K L para as brancas e a barra de espaço para PLAY.</p>
+</main>
+<script>
+'use strict';
+const bytes = Uint8Array.from(atob('/*WASM*/'), c => c.charCodeAt(0));
+const $ = id => document.getElementById(id);
+const knobs = [[0,'Música'],[1,'Tom'],[2,'Melodia'],[3,'Timbre'],[4,'Neblina'],[5,'BPM']];
+const pads = [[12,'PLAY'],[10,'ARP melodia nova'],[8,'HOME melodia escrita'],[11,'SEQ noite inteira'],[0,'OCT −'],[1,'OCT +'],
+  [6,'EDIT melodia'],[2,'FX guitarra'],[3,'SCL névoa'],[4,'ENV baixo'],[5,'LFO bateria']];
+const white = [0,2,4,6,7,9,11,12,14,16,18,19,21,23,24,26];
+let sim, block, audio, node, left = 0, chunk;
+function hold(button, down, up) {
+  const release = () => { if (button.dataset.held) { delete button.dataset.held; up?.(); } };
+  button.addEventListener('pointerdown', e => { e.preventDefault(); button.focus(); wake(); button.dataset.held = 1; down(); });
+  for (const name of ['pointerup','pointercancel','pointerleave','blur']) button.addEventListener(name, release);
+  button.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.repeat) { wake(); button.dataset.held = 1; down(); } });
+  button.addEventListener('keyup', e => { if (e.key === 'Enter') release(); });
+}
+function make(parent, label, className, down, up) {
+  const button = document.createElement('button');
+  button.type = 'button'; button.className = className; button.textContent = label;
+  hold(button, down, up); parent.append(button); return button;
+}
+for (const [index, label] of knobs) {
+  const row = document.createElement('div'); row.className = 'knob';
+  row.append(Object.assign(document.createElement('span'), { textContent: label })); $('knobs').append(row);
+  make(row, '−', '', () => sim.sim_control(2, index, -1)).setAttribute('aria-label', label + ' menos');
+  make(row, '+', '', () => sim.sim_control(2, index, 1)).setAttribute('aria-label', label + ' mais');
+}
+const padButtons = pads.map(([index, label]) => [index, make($('pads'), label, index === 12 ? 'play' : '',
+  () => sim.sim_control(0, index, 1), () => sim.sim_control(0, index, 0))]);
+const keyButtons = [];
+for (let key = 0; key < 27; key++) {
+  const at = white.indexOf(key), natural = at >= 0, before = white.filter(w => w < key).length;
+  const button = make($('keys'), '', natural ? 'w' : 'b', () => sim.sim_control(1, key, 1), () => sim.sim_control(1, key, 0));
+  button.style.left = (natural ? at : before - .3) * 6.25 + '%'; button.style.width = natural ? '6.25%' : '3.75%';
+  button.setAttribute('aria-label', natural ? `Nota ${at + 1}` : `Acorde ${key - before + 1}`);
+  keyButtons.push(button);
+}
+const typed = 'asdfghjkl', pressed = new Set();
+addEventListener('keydown', e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === ' ') { e.preventDefault(); wake(); sim.sim_control(0, 12, 1); sim.sim_control(0, 12, 0); return; }
+  const at = typed.indexOf(e.key.toLowerCase());
+  if (at >= 0) { wake(); pressed.add(at); sim.sim_control(1, white[at], 1); }
+});
+addEventListener('keyup', e => {
+  const at = typed.indexOf(e.key.toLowerCase());
+  if (pressed.delete(at)) sim.sim_control(1, white[at], 0);
+});
+addEventListener('blur', () => { pressed.clear(); sim?.sim_release(); });
+function next() { chunk = new Float32Array(sim.memory.buffer, sim.sim_render(), block * 2); left = block; }
+function wake() {
+  if (audio) { audio.resume(); return; }
+  audio = new AudioContext({ sampleRate: 44100 });
+  node = audio.createScriptProcessor(1024, 0, 2);
+  node.onaudioprocess = ({ outputBuffer }) => {
+    const l = outputBuffer.getChannelData(0), r = outputBuffer.getChannelData(1);
+    for (let i = 0; i < l.length; i++) {
+      if (!left) next();
+      const at = (block - left--) * 2; l[i] = chunk[at]; r[i] = chunk[at + 1];
+    }
+  };
+  node.connect(audio.destination);
+}
+const context = $('lcd').getContext('2d'), image = context.createImageData(240, 240);
+let shown = -1, last = 0;
+function frame(now) {
+  /* Sem audio ligado, o relogio da tela anda com a pagina. */
+  if (!audio) for (let due = Math.min(6, (now - last) * 44.1 / block); due > 0; due--) sim.sim_render();
+  last = now; left = audio ? left : 0;
+  const revision = sim.sim_frame_revision();
+  if (revision !== shown) {
+    shown = revision;
+    const pixels = new Uint16Array(sim.memory.buffer, sim.sim_pixels(), 57600);
+    for (let i = 0; i < 57600; i++) {
+      const v = pixels[i], at = i * 4;
+      image.data[at] = (v >> 11) * 255 / 31; image.data[at + 1] = ((v >> 5) & 63) * 255 / 63;
+      image.data[at + 2] = (v & 31) * 255 / 31; image.data[at + 3] = 255;
+    }
+    context.putImageData(image, 0, 0);
+  }
+  const lamps = new Uint8Array(sim.memory.buffer, sim.sim_state() + 168, 41);
+  for (const [index, button] of padButtons) button.classList.toggle('on', !!lamps[index]);
+  keyButtons.forEach((button, key) => button.classList.toggle('on', !!lamps[key + 14]));
+  requestAnimationFrame(frame);
+}
+WebAssembly.instantiate(bytes, {}).then(({ instance }) => {
+  sim = instance.exports; sim._initialize(); sim.sim_boot(1); block = sim.sim_block_frames();
+  requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
