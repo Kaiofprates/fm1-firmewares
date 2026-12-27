@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception -->
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TRIA — Mantra Microtonal 24-TET para M-VAVE FM-1</title>
+<style>
+:root{--bg:#000;--fg:#fff;--muted:#888;--card:#111;--line:#fff}
+*{box-sizing:border-box}
+body{
+  margin:0;min-height:100vh;color:var(--fg);
+  background-color:#000;
+  background-image:
+    radial-gradient(#262626 4px,transparent 4.5px),
+    radial-gradient(#262626 4px,transparent 4.5px);
+  background-size:28px 28px;
+  background-position:0 0,14px 14px;
+  font:14px/1.45 "Inter",ui-monospace,system-ui,sans-serif;
+  display:grid;place-items:center;padding:20px 14px;
+}
+main{
+  width:min(760px,100%);background:#000;border:3px solid #fff;
+  box-shadow:10px 10px 0 #fff;overflow:hidden;
+}
+header{
+  display:flex;justify-content:space-between;align-items:center;padding:12px 20px;
+  background:#fff;color:#000;border-bottom:3px solid #fff;
+}
+.brand{display:flex;align-items:center;gap:12px}
+.tri-icon{
+  width:0;height:0;border-left:10px solid transparent;border-right:10px solid transparent;
+  border-bottom:18px solid #000;
+}
+.brand h1{margin:0;font-size:18px;letter-spacing:.26em;font-weight:900}
+.brand span{font-size:11px;letter-spacing:.12em;font-weight:700;text-transform:uppercase}
+.status{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700}
+.dot{width:10px;height:10px;border-radius:50%;border:2px solid #000;background:#fff}
+.dot.live{background:#000}
+.top{display:grid;grid-template-columns:288px 1fr;gap:20px;padding:18px 20px}
+.lcd-wrap{
+  background:#000;padding:8px;border:2px solid #fff;display:grid;place-items:center;
+}
+canvas{width:264px;height:264px;image-rendering:pixelated;display:block}
+.knobs{display:flex;flex-direction:column;justify-content:space-between;gap:8px}
+.knob{
+  display:grid;grid-template-columns:1fr 38px 38px;gap:6px;align-items:center;
+  background:#000;padding:6px 8px 6px 12px;border:2px solid #fff;
+}
+.knob .lbl{font-size:12px;font-weight:800;letter-spacing:.08em}
+.knob .sub{display:block;font-size:10px;font-weight:400;color:#aaa}
+button{
+  font:inherit;color:#fff;background:#000;border:2px solid #fff;
+  cursor:pointer;touch-action:none;transition:background .08s,color .08s;
+}
+button:hover{background:#222}
+button:active{transform:translate(1px,1px)}
+.knob button{height:30px;font-weight:900;font-size:15px}
+.pads{display:grid;grid-template-columns:repeat(7,1fr);gap:7px;padding:0 20px 16px}
+.pads button{
+  min-height:46px;font-size:11px;font-weight:800;padding:4px 3px;line-height:1.15;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+}
+.pads button small{font-size:9px;font-weight:400;color:#aaa}
+.pads button.on{background:#fff;color:#000}
+.pads button.on small{color:#333}
+.keys{
+  position:relative;height:132px;background:#000;border:2px solid #fff;
+  margin:0 20px 18px;overflow:hidden;
+}
+.keys button{position:absolute;top:0;padding:0;border-width:1px}
+.keys .w{height:100%;background:#fff;border-color:#000}
+.keys .b{height:60%;background:#000;border:2px solid #fff;z-index:2}
+.keys .w.on{
+  background:radial-gradient(#000 3px,#fff 3.5px);background-size:10px 10px;
+}
+.keys .b.on{
+  background:radial-gradient(#fff 2.5px,#000 3px);background-size:9px 9px;
+}
+footer{
+  padding:12px 20px;border-top:2px solid #fff;font-size:12px;color:#ccc;
+  display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;
+}
+kbd{border:1px solid #fff;padding:1px 5px;font:11px ui-monospace,monospace;color:#fff}
+@media(max-width:680px){
+  .top{grid-template-columns:1fr;justify-items:center}
+  .knobs{width:100%}
+  .pads{grid-template-columns:repeat(4,1fr)}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><div class="tri-icon"></div><h1>TRIA</h1><span>24-TET &middot; Dada Pitago-Cubista</span></div>
+    <div class="status"><span class="dot" id="dot"></span><span id="audio-lbl">Clique ou Espa&ccedil;o</span></div>
+  </header>
+  <section class="top">
+    <div class="lcd-wrap"><canvas id="lcd" width="240" height="240" role="img" aria-label="Tela do FM-1 TRIA"></canvas></div>
+    <div class="knobs" id="knobs"></div>
+  </section>
+  <section class="pads" id="pads"></section>
+  <section class="keys" id="keys"></section>
+  <footer>
+    <span><kbd>Espa&ccedil;o</kbd> Play &middot; <kbd>Shift</kbd> Segurar +50c (GLO) &middot; <kbd>R</kbd> Rec &middot; <kbd>A..L</kbd> Guitarra 24 &middot; <kbd>W E T Y U</kbd> Blocos</span>
+    <span id="midi-lbl">Web MIDI: pronto</span>
+  </footer>
+</main>
+<script>
+'use strict';
+const bytes = Uint8Array.from(atob('/*WASM*/'), c => c.charCodeAt(0));
+const $ = id => document.getElementById(id);
+const knobs = [
+  [0, 'SELECT', 'Ritual (1..8)'],
+  [1, 'ALGORITHM', 'Tom (±6 st)'],
+  [2, 'K1', 'Micro% / Densi / Reverb'],
+  [3, 'K2', 'Corda / Poli / Eco'],
+  [4, 'K3', 'Drive RAT / Swing / Fb'],
+  [5, 'K4', 'BPM / Voz FM / Escala'],
+  [6, 'MUTAR', 'Mutação Dada']
+];
+const pads = [
+  [12, 'PLAY', 'Tocar'],
+  [7,  'GLO', 'Segurar +50c'],
+  [9,  'SAVE', 'Fase 1/2/3'],
+  [13, 'REC', 'Loop 24-TET'],
+  [11, 'SEQ', 'Pág Knobs'],
+  [10, 'ARP', 'Arp / Virada'],
+  [8,  'HOME', 'Undo / Inv'],
+  [6,  'EDIT', 'Guitarra 24'],
+  [2,  'FX', 'Contra FM'],
+  [3,  'SCL', 'Baixo RAT'],
+  [4,  'ENV', 'Blocos 24'],
+  [5,  'LFO', 'Bateria'],
+  [0,  'OCT −', 'Oitava −'],
+  [1,  'OCT +', 'Oitava +']
+];
+const white = [0,2,4,6,7,9,11,12,14,16,18,19,21,23,24,26];
+const black = [1,3,5,8,10,13,15,17,20,22,25];
+let sim, block, audio, node, left = 0, chunk;
+
+function hold(el, down, up) {
+  const rel = () => { if (el.dataset.held) { delete el.dataset.held; up?.(); } };
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.focus(); wake(); el.dataset.held = 1; down(); });
+  for (const ev of ['pointerup','pointercancel','pointerleave','blur']) el.addEventListener(ev, rel);
+  el.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.repeat) { wake(); el.dataset.held = 1; down(); } });
+  el.addEventListener('keyup', e => { if (e.key === 'Enter') rel(); });
+}
+
+for (const [idx, title, sub] of knobs) {
+  const row = document.createElement('div'); row.className = 'knob';
+  const lbl = document.createElement('div'); lbl.className = 'lbl';
+  lbl.innerHTML = `${title}<span class="sub">${sub}</span>`;
+  row.append(lbl);
+  const minus = document.createElement('button'); minus.type = 'button'; minus.textContent = '−';
+  hold(minus, () => sim.sim_control(2, idx, -1));
+  const plus = document.createElement('button'); plus.type = 'button'; plus.textContent = '+';
+  hold(plus, () => sim.sim_control(2, idx, 1));
+  row.addEventListener('wheel', e => { e.preventDefault(); wake(); sim.sim_control(2, idx, e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  row.append(minus, plus);
+  $('knobs').append(row);
+}
+
+const padButtons = pads.map(([idx, title, sub]) => {
+  const b = document.createElement('button'); b.type = 'button';
+  b.innerHTML = `<span>${title}</span><small>${sub}</small>`;
+  hold(b, () => sim.sim_control(0, idx, 1), () => sim.sim_control(0, idx, 0));
+  $('pads').append(b);
+  return [idx, b];
+});
+
+const keyButtons = [];
+for (let k = 0; k < 27; k++) {
+  const at = white.indexOf(k), nat = at >= 0, before = white.filter(w => w < k).length;
+  const b = document.createElement('button'); b.type = 'button'; b.className = nat ? 'w' : 'b';
+  b.style.left = (nat ? at : before - 0.3) * 6.25 + '%';
+  b.style.width = nat ? '6.25%' : '3.75%';
+  hold(b, () => sim.sim_control(1, k, 1), () => sim.sim_control(1, k, 0));
+  $('keys').append(b);
+  keyButtons.push(b);
+}
+
+const whiteTyping = 'asdfghjkl;', blackTyping = 'wetyuop';
+const pressedKeys = new Set();
+addEventListener('keydown', e => {
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Shift') { wake(); sim.sim_control(0, 7, 1); return; } // GLO +50c hold!
+  if (e.key === ' ') { e.preventDefault(); wake(); sim.sim_control(0, 12, 1); sim.sim_control(0, 12, 0); return; }
+  if (e.key === 'Tab') { e.preventDefault(); wake(); sim.sim_control(0, 11, 1); sim.sim_control(0, 11, 0); return; }
+  const low = e.key.toLowerCase();
+  if (low === 'r') { wake(); sim.sim_control(0, 13, 1); sim.sim_control(0, 13, 0); return; }
+  const wi = whiteTyping.indexOf(low);
+  if (wi >= 0 && wi < white.length) { wake(); pressedKeys.add(white[wi]); sim.sim_control(1, white[wi], 1); return; }
+  const bi = blackTyping.indexOf(low);
+  if (bi >= 0 && bi < black.length) { wake(); pressedKeys.add(black[bi]); sim.sim_control(1, black[bi], 1); }
+});
+addEventListener('keyup', e => {
+  if (e.key === 'Shift') { sim?.sim_control(0, 7, 0); return; }
+  const low = e.key.toLowerCase();
+  const wi = whiteTyping.indexOf(low);
+  if (wi >= 0 && pressedKeys.delete(white[wi])) sim.sim_control(1, white[wi], 0);
+  const bi = blackTyping.indexOf(low);
+  if (bi >= 0 && pressedKeys.delete(black[bi])) sim.sim_control(1, black[bi], 0);
+});
+addEventListener('blur', () => { pressedKeys.clear(); sim?.sim_release(); });
+
+if (navigator.requestMIDIAccess) {
+  navigator.requestMIDIAccess().then(access => {
+    const bind = () => {
+      let count = 0;
+      for (const input of access.inputs.values()) {
+        count++;
+        input.onmidimessage = ev => {
+          if (!sim || !ev.data?.length) return;
+          wake();
+          const d = ev.data;
+          sim.sim_midi(d[0], d[1] ?? 0, d[2] ?? 0, d.length);
+        };
+      }
+      $('midi-lbl').textContent = count ? `Web MIDI: ${count} entrada(s)` : 'Web MIDI: pronto';
+    };
+    bind();
+    access.onstatechange = bind;
+  }).catch(() => { $('midi-lbl').textContent = 'Web MIDI: indisponível'; });
+}
+
+function nextBlock() { chunk = new Float32Array(sim.memory.buffer, sim.sim_render(), block * 2); left = block; }
+function wake() {
+  if (audio) { audio.resume(); return; }
+  audio = new AudioContext({ sampleRate: 44100 });
+  node = audio.createScriptProcessor(1024, 0, 2);
+  node.onaudioprocess = ({ outputBuffer }) => {
+    const l = outputBuffer.getChannelData(0), r = outputBuffer.getChannelData(1);
+    for (let i = 0; i < l.length; i++) {
+      if (!left) nextBlock();
+      const at = (block - left--) * 2;
+      l[i] = chunk[at]; r[i] = chunk[at + 1];
+    }
+  };
+  node.connect(audio.destination);
+  $('dot').classList.add('live');
+  $('audio-lbl').textContent = 'Áudio 44.1 kHz ativo';
+}
+
+const ctx = $('lcd').getContext('2d'), img = ctx.createImageData(240, 240);
+let shown = -1, last = 0;
+function tick(now) {
+  if (!audio) for (let due = Math.min(6, (now - last) * 44.1 / block); due > 0; due--) sim.sim_render();
+  last = now; left = audio ? left : 0;
+  const rev = sim.sim_frame_revision();
+  if (rev !== shown) {
+    shown = rev;
+    const px = new Uint16Array(sim.memory.buffer, sim.sim_pixels(), 57600);
+    for (let i = 0; i < 57600; i++) {
+      const v = px[i], at = i * 4;
+      img.data[at]     = ((v >> 11) & 31) * 255 / 31;
+      img.data[at + 1] = ((v >> 5) & 63) * 255 / 63;
+      img.data[at + 2] = (v & 31) * 255 / 31;
+      img.data[at + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const st = new Uint8Array(sim.memory.buffer, sim.sim_state(), 225);
+  for (const [idx, btn] of padButtons) btn.classList.toggle('on', !!st[168 + idx]);
+  for (let k = 0; k < 27; k++) keyButtons[k].classList.toggle('on', !!st[182 + k]);
+  requestAnimationFrame(tick);
+}
+
+WebAssembly.instantiate(bytes, {}).then(({ instance }) => {
+  sim = instance.exports;
+  sim._initialize();
+  sim.sim_boot(1);
+  block = sim.sim_block_frames();
+  requestAnimationFrame(tick);
+});
+</script>
+</body>
+</html>
