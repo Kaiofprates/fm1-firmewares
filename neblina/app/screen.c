@@ -143,6 +143,18 @@ static struct {
     uint32_t strum_ms, boot_ms, notice_ms, restart_ms;
     const char *notice;
 } nb;
+/* Pomodoro: quatro focos separados por pausas e, no fim, a pausa longa. */
+enum { POMO_OFF, POMO_FOCUS, POMO_REST, POMO_LONG, POMO_ROUNDS = 4 };
+enum { HOLD_MS = 1500, CHIME_NOTES = 4, CHIME_GAP_MS = 260, CHIME_HOLD_MS = 900, MINUTE = 60000 };
+static const struct { uint8_t start, step, low, high; } spans[3] = {
+    {25, 5, 5, 90}, {5, 1, 1, 30}, {15, 5, 5, 60}};
+static struct {
+    uint8_t phase, done, paused, music;          /* done: focos completos nesta rodada */
+    uint8_t minutes[3];                          /* foco, pausa e pausa longa */
+    uint8_t held, turned, night;                 /* REC: apertado, usado com os knobs */
+    uint8_t chime[CHIME_NOTES], rung, hushed;    /* sino: notas tocadas e soltas */
+    uint32_t left_ms, tick_ms, held_ms, chime_ms;
+} pomo;
 static struct groove_step cells[GROOVE_STEPS], lead[GROOVE_STEPS];
 static struct groove_view view;
 static unsigned full = 1;                        /* redesenha a tela inteira */
@@ -170,6 +182,8 @@ static void scene_layers(void)
 {
     nb.scene.part = form[nb.form].part;
     nb.scene.layers = form[nb.form].layers;
+    /* Nas pausas do pomodoro fica so a nevoa. */
+    if (pomo.phase > POMO_FOCUS) nb.scene.layers = 1U << NB_PAD;
     if (!(nb.layers & LEAD)) nb.scene.layers &= (uint8_t)~LEAD;
 }
 /* Regrava os primeiros `count` passos de todas as camadas. As outras camadas
@@ -274,6 +288,104 @@ static int load(void)
     return 0;
 }
 
+/* --- Pomodoro ------------------------------------------------------------ */
+static void pomo_reset(void)
+{
+    memset(&pomo, 0, sizeof pomo);
+    for (unsigned i = 0; i < 3; ++i) pomo.minutes[i] = spans[i].start;
+    pomo.rung = pomo.hushed = CHIME_NOTES;
+}
+/* O sino e a guitarra da melodia, no agudo e no tom da musica: sobe para o
+ * foco e desce para a pausa. Soa tambem com a musica parada. */
+static void chime_start(unsigned rising, uint32_t now)
+{
+    static const uint8_t degree[CHIME_NOTES] = {14, 16, 18, 21};
+    while (pomo.hushed < pomo.rung) (void)post(0x80, pomo.chime[pomo.hushed++], 0, 3);
+    for (unsigned i = 0; i < CHIME_NOTES; ++i)
+        pomo.chime[i] = (uint8_t)nb_scale_note(&nb.scene, degree[rising ? i : CHIME_NOTES - 1U - i]);
+    pomo.rung = pomo.hushed = 0; pomo.chime_ms = now;
+}
+static void chime_poll(uint32_t now)
+{
+    uint32_t since = now - pomo.chime_ms;
+    if (pomo.rung < CHIME_NOTES && since >= pomo.rung * (unsigned)CHIME_GAP_MS)
+        (void)post(0x90, pomo.chime[pomo.rung++], 104, 3);
+    if (pomo.hushed < pomo.rung && since >= pomo.hushed * (unsigned)CHIME_GAP_MS + CHIME_HOLD_MS)
+        (void)post(0x80, pomo.chime[pomo.hushed++], 0, 3);
+}
+static void pomo_enter(unsigned phase, uint32_t now)
+{
+    pomo.phase = (uint8_t)phase;
+    pomo.left_ms = pomo.minutes[phase - 1U] * (uint32_t)MINUTE;
+    pomo.tick_ms = pet.touched_ms = now;
+    write_scene(REFRESH);
+    chime_start(phase == POMO_FOCUS, now);
+    say(phase == POMO_FOCUS ? "HORA DO FOCO" : phase == POMO_REST ? "HORA DA PAUSA" :
+        "QUATRO FOCOS: PAUSA LONGA");
+}
+static void pomo_cancel(void)
+{
+    pomo.phase = POMO_OFF; pomo.paused = pomo.done = 0;
+    nb.night = pomo.night;
+    write_scene(REFRESH);
+    if (view.playing) start();                   /* tocando, start() para */
+    say("POMODORO CANCELADO");
+}
+/* Toque curto em REC: comeca, pausa e continua. */
+static void pomo_tap(uint32_t now)
+{
+    if (!pomo.phase) {
+        pomo.done = pomo.paused = 0;
+        pomo.night = nb.night; nb.night = 1;     /* as musicas se seguem durante o foco */
+        pomo_enter(POMO_FOCUS, now);
+        if (!view.playing) start();
+    } else if (!pomo.paused) {
+        pomo.paused = 1; pomo.music = view.playing != 0;
+        if (view.playing) start();
+    } else {
+        pomo.paused = 0; pomo.tick_ms = now;
+        if (pomo.music && !view.playing) start();
+    }
+}
+static void pomo_adjust(unsigned i, int delta)
+{
+    int before = pomo.minutes[i];
+    int after = clamp(before + (delta > 0 ? 1 : -1) * spans[i].step, spans[i].low, spans[i].high);
+    pomo.minutes[i] = (uint8_t)after;
+    if (pomo.phase != i + 1U) return;
+    /* A etapa em curso estica ou encolhe, mas nunca acaba de surpresa. */
+    int left = (int)pomo.left_ms + (after - before) * MINUTE;
+    if (after < before && left < MINUTE) left = pomo.left_ms < MINUTE ? (int)pomo.left_ms : MINUTE;
+    pomo.left_ms = (uint32_t)left;
+}
+/* Antes dos outros controles: com REC apertado, K1 a K3 ajustam os tempos. */
+static void pomo_poll(struct fm1_controls *c, uint32_t now)
+{
+    unsigned held = (c->buttons >> REC) & 1U;
+    if (held && !pomo.held) { pomo.held_ms = now; pomo.turned = 0; }
+    if (held)
+        for (unsigned i = 0; i < 3; ++i)
+            if (c->encoders[2U + i]) {
+                pomo_adjust(i, c->encoders[2U + i]);
+                c->encoders[2U + i] = 0; pomo.turned = 1;
+            }
+    if (held && !pomo.turned && pomo.phase && now - pomo.held_ms >= HOLD_MS) {
+        pomo.turned = 1; pomo_cancel();
+    }
+    if (!held && pomo.held && !pomo.turned && now - pomo.held_ms < HOLD_MS) pomo_tap(now);
+    pomo.held = (uint8_t)held;
+    if (pomo.phase && !pomo.paused) {
+        uint32_t passed = now - pomo.tick_ms;
+        pomo.tick_ms = now;
+        if (passed < pomo.left_ms) pomo.left_ms -= passed;
+        else if (pomo.phase != POMO_FOCUS) {
+            if (pomo.phase == POMO_LONG) pomo.done = 0;
+            pomo_enter(POMO_FOCUS, now);
+        } else pomo_enter(++pomo.done < POMO_ROUNDS ? POMO_REST : POMO_LONG, now);
+    }
+    chime_poll(now);
+}
+
 /* --- Painel -------------------------------------------------------------- */
 static void play_keys(uint32_t keys, uint32_t now)
 {
@@ -331,6 +443,7 @@ static void controls(const struct fm1_controls *c, uint32_t now)
         /* Recomeco completo: silencia tudo e repoe timbres e mixagem. */
         release_keys();
         (void)post(0xff, 0, 0, 1);
+        pomo_reset(); nb.night = 0;
         nb.ready = 0; nb.keys = c->keys; nb.blocked = c->keys;
         say("TUDO RECOMECADO");
         return;
@@ -397,6 +510,7 @@ static void leds(void)
     nb.leds = bits;
     bits = (view.playing ? BUTTON(PLAY) : 0) | (nb.night ? BUTTON(SEQ) : 0) |
            (nb.scene.improvise ? BUTTON(ARP) : 0) |
+           (pomo.phase && (!pomo.paused || !(fm1_millis() / 500U & 1U)) ? BUTTON(REC) : 0) |
            (nb.octave < 0 ? BUTTON(OCT_DOWN) : nb.octave > 0 ? BUTTON(OCT_UP) : 0);
     for (unsigned i = 0; i < NB_LAYERS; ++i)
         if ((nb.layers >> i) & 1U) bits |= BUTTON(layer_button[i]);
@@ -424,7 +538,8 @@ static void append(char *out, int value, unsigned sign)
 enum { TOP, PET, CHORD, BAR, TILES, KNOBS, FOOT, REGIONS };
 static uint32_t drawn[REGIONS];
 
-static struct { unsigned step, bar; char knob[4][12]; } frame;
+static struct { unsigned step, bar, seconds, gone; char knob[4][12]; } frame;
+static const char *const pomo_name[] = {"", "FOCO", "PAUSA", "PAUSA LONGA"};
 
 static unsigned nibble(const uint8_t *picture, unsigned at)
 { return picture[at / 2U] >> (at & 1U ? 4 : 0) & 15U; }
@@ -449,13 +564,14 @@ static unsigned pet_wants(uint32_t now)
 {
     if (now - nb.boot_ms < COVER_MS + WAKE_MS && !view.playing && !nb.keys) return ART_WAKE;
     if (nb.keys) return ART_PLAY;
+    if (pomo.phase > POMO_FOCUS && !pomo.paused) return pomo.phase == POMO_LONG ? ART_FADE : ART_DREAM;
     if (view.playing) {
         unsigned bar = view.play_step / NB_BAR;
         if (!(form[nb.form].layers & DRUMS)) return ART_DREAM;
         if (form[nb.form].part) return bar / 2U & 1U ? ART_DOWN : ART_DREAM;
         return bar & 1U ? ART_DOWN : ART_PLAY;
     }
-    if (now - pet.touched_ms > SLEEP_MS) return ART_FADE;
+    if (!pomo.phase && now - pet.touched_ms > SLEEP_MS) return ART_FADE;
     return pet.tick / 40U & 1U ? ART_DOWN : ART_UP; /* respira a cada dois segundos */
 }
 static void pet_move(uint32_t now, unsigned level)
@@ -511,16 +627,31 @@ static void draw_region(unsigned region)
     } else if (region == PET) draw_pet();
     else if (region == CHORD) {
         paint_fill(0, 38, 102, 119, BACK);
-        nb_chord_name(&nb.scene, frame.bar, line);
-        text(8, 74, line, strlen(line) > 3 ? 3 : 4, GRAY(240), BACK);
+        if (pomo.phase) {
+            text(8, 50, pomo_name[pomo.phase], 1, EMBER, BACK);
+            line[0] = 0;
+            if (frame.seconds < 600U) strcat(line, "0");
+            append(line, (int)(frame.seconds / 60U), 0);
+            strcat(line, frame.seconds % 60U < 10U ? ":0" : ":");
+            append(line, (int)(frame.seconds % 60U), 0);
+            text(8, 68, line, 3, pomo.paused ? GRAY(110) : GRAY(240), BACK);
+            /* Um ponto por foco: feito, em curso ou por fazer. */
+            for (unsigned i = 0; i < POMO_ROUNDS; ++i)
+                paint_fill(8 + i * 14U, 100, 6, 6, i < pomo.done ? EMBER :
+                           i == pomo.done && pomo.phase == POMO_FOCUS ? GRAY(200) : GRAY(48));
+        } else {
+            nb_chord_name(&nb.scene, frame.bar, line);
+            text(8, 74, line, strlen(line) > 3 ? 3 : 4, GRAY(240), BACK);
+        }
         for (unsigned i = 0; i < NB_LAYERS; ++i) {
-            unsigned on = (nb.layers >> i) & 1U, here = (form[nb.form].layers >> i) & 1U;
+            unsigned on = (nb.layers >> i) & 1U, here = (nb.scene.layers >> i) & 1U;
             paint_fill(8 + i * 16U, 126, 12, 4, on ? here ? GRAY(200) : GRAY(90) : GRAY(32));
         }
         text(8, 136, "CAMADAS", 1, GRAY(100), BACK);
     } else if (region == BAR) {
         paint_fill(8, 158, 224, 2, GRAY(48));
-        if (view.playing) paint_fill(8, 158, (frame.step + 1U) * 7U / 2U, 2, GRAY(220));
+        if (pomo.phase) paint_fill(8, 158, frame.gone, 2, EMBER);
+        else if (view.playing) paint_fill(8, 158, (frame.step + 1U) * 7U / 2U, 2, GRAY(220));
     } else if (region == TILES) {
         paint_fill(0, 164, 240, 16, BACK);
         for (unsigned i = 0; i < NB_BARS; ++i) {
@@ -529,16 +660,22 @@ static void draw_region(unsigned region)
         }
     } else if (region == KNOBS) {
         static const char *const label[4] = {"MELODIA", "TIMBRE", "NEBLINA", "BPM"};
+        static const char *const spans_label[3] = {"FOCO", "PAUSA", "LONGA"};
         paint_fill(0, 186, 240, 36, BACK);
         paint_fill(8, 186, 224, 1, GRAY(48));
         for (unsigned i = 0; i < 4; ++i) {
-            text(8 + i * 58U, 194, label[i], 1, GRAY(110), BACK);
+            text(8 + i * 58U, 194, pomo.held && i < 3 ? spans_label[i] : label[i], 1,
+                 pomo.held && i < 3 ? EMBER : GRAY(110), BACK);
             text(8 + i * 58U, 208, frame.knob[i], 1, GRAY(240), BACK);
         }
     } else {
         paint_fill(0, 226, 240, 14, BACK);
-        text(8, 229, nb.notice ? nb.notice : view.playing ? "BRANCAS: MELODIA  PRETAS: ACORDES" :
-             "PLAY TOCA  SELECT TROCA A MUSICA", 1, nb.notice ? EMBER : GRAY(100), BACK);
+        text(8, 229, nb.notice ? nb.notice :
+             pomo.held ? "GIRE K1, K2 OU K3" :
+             pomo.paused ? "REC CONTINUA  SEGURE: CANCELA" :
+             pomo.phase ? "REC PAUSA  SEGURE: CANCELA" :
+             view.playing ? "BRANCAS: MELODIA  PRETAS: ACORDES" :
+             "PLAY TOCA  SELECT TROCA  REC POMODORO", 1, nb.notice ? EMBER : GRAY(100), BACK);
     }
 }
 static uint32_t mix(uint32_t seed, const void *data, unsigned bytes)
@@ -563,6 +700,16 @@ static void draw(uint32_t now)
     strcpy(frame.knob[1], nb.voice ? "SUSSURRO" : "GUITARRA");
     frame.knob[2][0] = 0; append(frame.knob[2], nb.fog * 10, 0); strcat(frame.knob[2], "%");
     frame.knob[3][0] = 0; append(frame.knob[3], (int)nb_bpm(nb.scene.song) + nb.tempo, 0);
+    if (pomo.held)
+        for (unsigned i = 0; i < 3; ++i) {
+            frame.knob[i][0] = 0; append(frame.knob[i], pomo.minutes[i], 0); strcat(frame.knob[i], " MIN");
+        }
+    frame.seconds = (pomo.left_ms + 999U) / 1000U;
+    frame.gone = 0;
+    if (pomo.phase) {
+        unsigned total = pomo.minutes[pomo.phase - 1U] * 60U;
+        frame.gone = frame.seconds < total ? (total - frame.seconds) * 224U / total : 0;
+    }
 #ifdef FM1_HOST_TEST
     static const char *const label[4] = {"MELODIA", "TIMBRE", "NEBLINA", "BPM"};
     for (unsigned i = 0; i < 4; ++i) {
@@ -570,11 +717,14 @@ static void draw(uint32_t now)
     }
 #endif
     uint32_t scene = mix(2166136261U, &nb.scene, sizeof nb.scene) * 31U + nb.form;
+    const uint32_t clock = pomo.phase ? (frame.seconds * 8U + pomo.done) * 8U + pomo.phase * 2U + pomo.paused : 0;
     const uint32_t state[REGIONS] = {
         scene * 2U + nb.night, pet.tick,
-        (scene * 31U + nb.layers) * 8U + frame.bar, view.playing ? frame.step + 1U : 0,
-        scene * 8U + frame.bar, mix(1U, frame.knob, sizeof frame.knob),
-        nb.notice ? mix(3U, nb.notice, (unsigned)strlen(nb.notice)) : view.playing};
+        ((scene * 31U + nb.layers) * 8U + frame.bar) * 31U + clock,
+        pomo.phase ? 256U + frame.gone : view.playing ? frame.step + 1U : 0,
+        scene * 8U + frame.bar, mix(1U + pomo.held, frame.knob, sizeof frame.knob),
+        nb.notice ? mix(3U, nb.notice, (unsigned)strlen(nb.notice)) :
+            view.playing + 2U * (pomo.phase != 0) + 4U * pomo.paused + 8U * pomo.held};
     paint_priority = 0;
     if (pet.cover) {
         if (full || drawn[PET] != pet.cover) { drawn[PET] = pet.cover; draw_cover(); }
@@ -632,6 +782,7 @@ void groove_screen_init(void)
     memset(&nb, 0, sizeof nb);
     memset(nb.key_note, 255, sizeof nb.key_note);
     nb.strum_key = 255; nb.layers = ALL; nb.fog = NB_FOG;
+    pomo_reset();
     memset(&view, 0, sizeof view);
     memset(&pet, 0, sizeof pet);
     pet.cover = 1; pet.glow = 13;
@@ -676,6 +827,7 @@ void groove_screen_control(void)
     groove_get_view(NB_LEAD, 0, &view);
     if (nb.ready) {
         conduct();
+        pomo_poll(&c, now);
         controls(&c, now);
         groove_get_view(NB_LEAD, 0, &view);
     }
@@ -721,6 +873,8 @@ void groove_screen_snapshot(uint8_t state[8])
 {
     memset(state, 0, 8);
     state[1] = nb.scene.song; state[3] = nb.form; state[4] = nb.lead_note;
+    state[5] = (uint8_t)(pomo.phase | pomo.paused << 2 | pomo.done << 4);
+    state[6] = (uint8_t)((pomo.left_ms + MINUTE - 1U) / MINUTE);
     state[7] = (uint8_t)(nb.octave + 24);
 }
 #endif

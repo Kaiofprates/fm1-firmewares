@@ -1,42 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only WITH GPL-3.0-linking-exception
 // Toca o firmware no simulador. Rode depois de tools/build-preview.mjs:
-//   node --test tests/neblina.test.mjs
+//   node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { Device, PLAY, HOME, ARP, SEQ, EDIT, LAYERS, SONGS, STEPS } from './device.mjs';
 
-const wasm = new WebAssembly.Module(readFileSync(new URL('../build/preview/neblina.wasm', import.meta.url)));
-const PLAY = 12, HOME = 8, ARP = 10, SEQ = 11, EDIT = 6, LAYERS = [6, 2, 3, 4, 5];
-const SONGS = 8, STEPS = 64;
-class Device {
-  constructor() {
-    this.c = new WebAssembly.Instance(wasm, {}).exports;
-    this.c._initialize(); this.c.sim_boot(1); this.block = this.c.sim_block_frames(); this.run(.2);
-  }
-  run(seconds) {
-    let peak = 0, sum = 0, count = 0;
-    for (let i = 0; i < seconds * 44100 / this.block; i++) {
-      const out = new Float32Array(this.c.memory.buffer, this.c.sim_render(), this.block * 2);
-      for (const v of out) { peak = Math.max(peak, Math.abs(v)); sum += v * v; count++; }
-    }
-    return { peak, rms: Math.sqrt(sum / count) };
-  }
-  tap(button) { this.c.sim_control(0, button, 1); this.c.sim_control(0, button, 0); }
-  turn(encoder, delta) { this.c.sim_control(2, encoder, delta); }
-  get state() {
-    const s = new Uint8Array(this.c.memory.buffer, this.c.sim_state(), 225);
-    return { song: s[1], form: s[3], note: s[4], playing: s[14], step: s[15], tempo: s[18] | s[19] << 8, leds: s.slice(168, 209) };
-  }
-  /* Projeto vivo: 4 bytes por passo (nota, intensidade, acorde e ligadura). */
-  cells(track) {
-    assert.equal(this.c.sim_export(), 0);
-    const file = new DataView(this.c.memory.buffer, this.c.sim_file(), 4064);
-    return Array.from({ length: STEPS }, (_, i) => {
-      const at = (track * STEPS + i) * 4;
-      return { note: file.getUint8(at), velocity: file.getUint8(at + 1), bits: file.getUint16(at + 2, true) };
-    });
-  }
-}
 const names = c => Array.from({ length: SONGS }, (_, i) =>
   Buffer.from(c.memory.buffer, c.sim_factory_name(i), 13).toString('latin1').split('\0')[0]);
 
