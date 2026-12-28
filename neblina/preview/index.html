@@ -39,13 +39,14 @@ p{color:var(--soft);max-width:62ch;margin:16px 0 0}
 <div class="pads" id="pads"></div>
 <div class="keys" id="keys"></div>
 <p>Aperte PLAY. Teclas brancas tocam a melodia sempre na escala da música; pretas tocam acordes. No computador, use A S D F G H J K L para as brancas e a barra de espaço para PLAY.</p>
+<p>REC inicia e pausa o pomodoro; segurar cancela. Para mudar os tempos, segure a tecla R e use − e + em Melodia (foco), Timbre (pausa) e Neblina (pausa longa).</p>
 </main>
 <script>
 'use strict';
 const bytes = Uint8Array.from(atob('/*WASM*/'), c => c.charCodeAt(0));
 const $ = id => document.getElementById(id);
 const knobs = [[0,'Música'],[1,'Tom'],[2,'Melodia'],[3,'Timbre'],[4,'Neblina'],[5,'BPM']];
-const pads = [[12,'PLAY'],[10,'ARP melodia nova'],[8,'HOME melodia escrita'],[11,'SEQ noite inteira'],[0,'OCT −'],[1,'OCT +'],
+const pads = [[12,'PLAY'],[10,'ARP melodia nova'],[8,'HOME melodia escrita'],[11,'SEQ noite inteira'],[13,'REC pomodoro'],[0,'OCT −'],[1,'OCT +'],
   [6,'EDIT melodia'],[2,'FX guitarra'],[3,'SCL névoa'],[4,'ENV baixo'],[5,'LFO bateria']];
 const white = [0,2,4,6,7,9,11,12,14,16,18,19,21,23,24,26];
 let sim, block, audio, node, left = 0, chunk;
@@ -78,17 +79,20 @@ for (let key = 0; key < 27; key++) {
   keyButtons.push(button);
 }
 const typed = 'asdfghjkl', pressed = new Set();
+let recHeld = false;
 addEventListener('keydown', e => {
   if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === ' ') { e.preventDefault(); wake(); sim.sim_control(0, 12, 1); sim.sim_control(0, 12, 0); return; }
+  if (e.key.toLowerCase() === 'r') { wake(); recHeld = true; sim.sim_control(0, 13, 1); return; }
   const at = typed.indexOf(e.key.toLowerCase());
   if (at >= 0) { wake(); pressed.add(at); sim.sim_control(1, white[at], 1); }
 });
 addEventListener('keyup', e => {
+  if (e.key.toLowerCase() === 'r' && recHeld) { recHeld = false; sim.sim_control(0, 13, 0); }
   const at = typed.indexOf(e.key.toLowerCase());
   if (pressed.delete(at)) sim.sim_control(1, white[at], 0);
 });
-addEventListener('blur', () => { pressed.clear(); sim?.sim_release(); });
+addEventListener('blur', () => { recHeld = false; pressed.clear(); sim?.sim_release(); });
 function next() { chunk = new Float32Array(sim.memory.buffer, sim.sim_render(), block * 2); left = block; }
 function wake() {
   if (audio) { audio.resume(); return; }

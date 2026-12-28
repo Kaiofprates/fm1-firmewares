@@ -27,7 +27,22 @@ Aperte **PLAY** e ele toca. São oito músicas originais, cada uma com abertura,
 | OCT − e OCT + | Oitava das teclas |
 | Teclas brancas | Notas da escala; os LEDs acompanham a melodia |
 | Teclas pretas | Acordes dedilhados |
+| REC | Inicia, pausa e continua o pomodoro; segurar cancela |
 | HOME + PLAY | Recomeça do zero |
+
+## Pomodoro
+
+![Pomodoro: tempos, foco, pausa e pausa longa](art/pomodoro.png)
+
+Quatro focos de 25 minutos separados por pausas de 5, e uma pausa longa de 15 no fim. Depois recomeça sozinho.
+
+- **Foco:** a banda toca uma música após a outra.
+- **Pausa:** fica só a névoa de acordes, e a Neblina sonha. Na pausa longa, ela some.
+- **Aviso:** um arpejo agudo no tom da música sobe para o foco e desce para a pausa.
+- **Tempos:** com REC apertado, K1 muda o foco (5 a 90 minutos), K2 a pausa (1 a 30) e K3 a pausa longa (5 a 60).
+- **Em silêncio:** PLAY para a música, mas o tempo continua e o aviso ainda toca.
+
+A contagem e os tempos escolhidos se perdem ao desligar.
 
 ## Músicas
 
@@ -42,8 +57,8 @@ Elas ficam em `app/presets.c`, com uma letra por colcheia e um acorde por compas
 | Acordando | Logo depois da capa |
 | Respirando, dois quadros | Parada, à espera |
 | Tocando | Ao apertar uma tecla e na parte A |
-| Sonhando | Na abertura, na parte B e no trecho suspenso |
-| Sumindo | Depois de 40 segundos sem uso |
+| Sonhando | Na abertura, na parte B, no trecho suspenso e na pausa do pomodoro |
+| Sumindo | Depois de 40 segundos sem uso e na pausa longa |
 
 ## Gravar no aparelho
 
@@ -60,7 +75,7 @@ A Neblina não abre nem altera os projetos guardados no aparelho. O que você mu
 ```sh
 python3 tools/build-art.py
 WASI_SDK=/caminho/wasi-sdk-27 node tools/build-preview.mjs
-node --test tests/neblina.test.mjs
+node --test tests/*.test.mjs
 ```
 
 O simulador sai em `build/preview/index.html`, uma página única que abre direto no navegador.
