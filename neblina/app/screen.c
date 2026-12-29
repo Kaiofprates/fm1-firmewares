@@ -156,10 +156,11 @@ static struct {
     uint32_t left_ms, tick_ms, held_ms, chime_ms;
 } pomo;
 /* Acordes gravados: GLO liga as teclas a eles, SAVE monta novos. */
-enum { KEYS_SONG, KEYS_CHORDS, KEYS_BUILD, CHORD_NOTES = 8, CHORD_KEYS = 0x7ffffff };
+enum { KEYS_SONG, KEYS_CHORDS, KEYS_BUILD, CHORD_NOTES = 8, CHORD_KEYS = 0x7ffffff, WIPE_MS = 3000 };
 static struct {
     uint8_t mode, bank, at;                      /* at: posicao em destaque ao montar */
     uint8_t down, taken, erasing;                /* taken: ja gravado, espera soltar tudo */
+    uint8_t wiping;                              /* GLO+SAVE: 1 contando, 2 espera soltar */
     uint32_t mask, sounding, save_ms;            /* montado agora; ultimo que soou */
 } own;
 static struct groove_step cells[GROOVE_STEPS], lead[GROOVE_STEPS];
@@ -464,7 +465,24 @@ static void own_mode(unsigned mode)
 static void own_poll(struct fm1_controls *c, uint32_t now)
 {
     uint32_t pressed = c->buttons & ~nb.buttons;
-    if (pressed & BUTTON(GLO)) own_mode(own.mode == KEYS_CHORDS ? KEYS_SONG : KEYS_CHORDS);
+    uint32_t both = c->buttons & (BUTTON(GLO) | BUTTON(SAVE));
+    if (own.wiping) {
+        /* Soltar um dos dois antes da hora desiste. */
+        if (own.wiping == 1 && both != (BUTTON(GLO) | BUTTON(SAVE))) { own.wiping = 2; say("NADA FOI APAGADO"); }
+        else if (own.wiping == 1 && now - own.save_ms < WIPE_MS) say("SEGURE PARA APAGAR TODOS");
+        else if (own.wiping == 1) {
+            memset(nb_chords, 0xff, sizeof nb_chords);
+            nb_chords_save();
+            own_mode(KEYS_BUILD);
+            own.bank = own.at = 0; own.sounding = 0;
+            own.wiping = 2;
+            say("TODOS OS ACORDES APAGADOS");
+        }
+        if (!both) own.wiping = 0;
+    } else if (both == (BUTTON(GLO) | BUTTON(SAVE)) && (pressed & both)) {
+        own_mode(KEYS_CHORDS);
+        own.wiping = 1; own.save_ms = now;
+    } else if (pressed & BUTTON(GLO)) own_mode(own.mode == KEYS_CHORDS ? KEYS_SONG : KEYS_CHORDS);
     else if ((pressed & BUTTON(SAVE)) && own.mode != KEYS_BUILD) { own_mode(KEYS_BUILD); own_seek(); }
     else if (pressed & BUTTON(SAVE)) {
         /* Com o acorde na mao vale o que esta apertado; senao, o ultimo tocado. */
@@ -601,7 +619,7 @@ static void controls(const struct fm1_controls *c, uint32_t now)
         release_keys();
         (void)post(0xff, 0, 0, 1);
         pomo_reset(); nb.night = 0;
-        own_mode(KEYS_SONG); own.bank = 0;
+        own_mode(KEYS_SONG); own.bank = own.wiping = 0;
         nb.ready = 0; nb.keys = c->keys; nb.blocked = c->keys;
         say("TUDO RECOMECADO");
         return;

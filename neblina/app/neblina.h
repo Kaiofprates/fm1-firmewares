@@ -34,8 +34,8 @@ void nb_strum(const struct nb_scene *s, unsigned chord, uint8_t notes[4]);
 void nb_voice(unsigned voice, uint8_t patch[156]);
 
 /* Acordes gravados pelo usuario (project.c). Bits 0..26: teclas, a partir do
- * fa 53; bits 27..31: oitava + 2. O formato e o lugar na flash sao os do Garoa,
- * que grava 16 composicoes de 8: duas delas formam um banco daqui. */
+ * fa 53; bits 27..31: oitava + 2. Ficam no fim do setor de afinacao, com uma marca
+ * propria: sem ela (setor novo ou usado pelo Garoa) os bancos abrem vazios. */
 enum { NB_BANKS = 13, NB_SLOTS = 16 };
 #define NB_EMPTY 0xffffffffU
 extern uint32_t nb_chords[NB_BANKS][NB_SLOTS];
