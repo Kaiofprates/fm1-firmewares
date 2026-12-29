@@ -30,6 +30,7 @@ Aperte **PLAY** e ele toca. São oito músicas originais, cada uma com abertura,
 | REC | Inicia, pausa e continua o pomodoro; segurar cancela |
 | GLO | Liga e desliga os seus acordes nas teclas brancas |
 | SAVE | Monta e grava acordes |
+| GLO + SAVE, por 3 segundos | Apaga todos os acordes gravados |
 | HOME + PLAY | Recomeça do zero, sem apagar os acordes |
 
 ## Seus acordes
@@ -48,12 +49,13 @@ São 208 lugares: 13 bancos de 16 acordes, um por tecla branca. A cifra é recon
 
 - **PRESETS** troca o banco. **ALGORITHM** move a marca enquanto você monta; gravar por cima substitui.
 - **Apagar:** com a posição marcada e nenhum acorde montado, segure SAVE por 1,5 segundo.
+- **Apagar todos:** segure GLO e SAVE juntos por 3 segundos. Soltar antes desiste. Não dá para desfazer.
 - **Sair:** SAVE sem acorde, ou GLO, volta a tocar. GLO de novo volta às teclas da música.
 - **Som:** K2 escolhe o timbre. Os acordes soam como foram gravados, sem seguir a mudança de tom.
 
 Espere dois segundos depois do último SAVE antes de desligar: é quando os acordes vão para a memória.
 
-O formato é o mesmo do Garoa. As composições 1 e 2 dele aparecem no banco 1, as 3 e 4 no banco 2, até o banco 8. Se você voltar ao Garoa e gravar algo nele, os bancos 9 a 13 se perdem.
+Os bancos começam vazios. Acordes gravados com o Garoa não aparecem aqui e são substituídos na primeira vez que você gravar; para guardá-los, faça um backup antes.
 
 ## Pomodoro
 

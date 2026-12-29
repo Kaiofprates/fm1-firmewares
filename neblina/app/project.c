@@ -161,9 +161,9 @@ static int read_project(unsigned sector)
 enum { TUNING_MAGIC = 0x54314d46U, TUNING_VERSION = 2, SAMPLE_BANK_MAGIC = 0x53314d46U };
 struct tuning_entry { uint32_t key; struct groove_tuning t[GROOVE_TRACKS]; uint32_t crc; };
 /* Optional tail leaves every existing tuning entry at its original offset. */
-enum { SESSION_MAGIC = 0x31534d46U };
+enum { SESSION_MAGIC = 0x31534d46U, CHORDS_MAGIC = 0x3141424eU };
 struct session_settings { uint32_t magic; uint8_t role[8], channel[8]; uint32_t crc; };
-struct tuning_sector { uint32_t magic, version; struct tuning_entry entry[GROOVE_PROJECT_SLOTS]; struct session_settings session; uint8_t garoa_v2[8]; uint32_t chords[NB_BANKS][NB_SLOTS]; };
+struct tuning_sector { uint32_t magic, version; struct tuning_entry entry[GROOVE_PROJECT_SLOTS]; struct session_settings session; uint8_t garoa_v2[8]; uint32_t chords[NB_BANKS][NB_SLOTS], chords_magic; };
 struct tuning_block { uint32_t magic; struct groove_tuning t[GROOVE_TRACKS]; uint32_t crc; };
 _Static_assert(sizeof(struct groove_tuning) == 24, "tuning table layout");
 _Static_assert(sizeof(struct tuning_entry) == 200, "tuning entry layout");
@@ -781,6 +781,8 @@ static int chords_load(void)
     uint32_t address, magic; r = tuning_location(&address);
     if (!r) r = fm1_flash_read(address,&magic,sizeof magic);
     if (r || magic != TUNING_MAGIC) return r;
+    r = fm1_flash_read(address + offsetof(struct tuning_sector,chords_magic),&magic,sizeof magic);
+    if (r || magic != CHORDS_MAGIC) return r;    /* nao fomos nos que gravamos */
     r = fm1_flash_read(address + offsetof(struct tuning_sector,chords),nb_chords,sizeof nb_chords);
     for (unsigned b = 0; b < NB_BANKS; ++b)
         for (unsigned i = 0; i < NB_SLOTS; ++i)
@@ -797,7 +799,8 @@ static int chords_commit(void)
         if (s->magic != TUNING_MAGIC || s->version != TUNING_VERSION) {
             memset(s,0xff,sizeof *s); s->magic=TUNING_MAGIC; s->version=TUNING_VERSION;
         }
-        if (memcmp(s->chords,nb_chords,sizeof nb_chords)) {
+        if (s->chords_magic != CHORDS_MAGIC || memcmp(s->chords,nb_chords,sizeof nb_chords)) {
+            s->chords_magic = CHORDS_MAGIC;
             memcpy(s->chords,nb_chords,sizeof nb_chords); r=tuning_commit(s);
         }
     }

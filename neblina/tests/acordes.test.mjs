@@ -57,23 +57,44 @@ test('os 208 lugares gravam sem estragar os vizinhos', () => {
   assert.ok(WHITE.every(k => d.state.leds[14 + k]), 'ultimo banco vazio depois de religar');
 });
 
-test('os acordes do Garoa aparecem, e o resto do setor fica intacto', () => {
+test('acordes de outro firmware nao aparecem, e o resto do setor fica intacto', () => {
   const d = new Device();
   tap(d, SAVE); strum(d, CM7); tap(d, SAVE); d.run(2);
   const raw = sector(d);
-  /* Composicao 2, tecla 1 do Garoa = banco 1, lugar 9. */
-  raw.setUint32(CHORDS_AT + 8 * 4, code(DM, 1), true);
-  raw.setUint32(CHORDS_AT + 9 * 4, 0, true); /* lixo vira lugar vazio */
+  /* O Garoa ocupa 128 lugares e deixa o fim do setor apagado. */
+  for (let i = 0; i < 128; i++) raw.setUint32(CHORDS_AT + i * 4, code(DM, 1), true);
+  for (let at = CHORDS_AT + 512; at < 4096; at++) raw.setUint8(at, 255);
   for (let i = 0; i < 24; i++) raw.setUint8(3208 + i, i * 7);
   for (let i = 0; i < 200; i++) raw.setUint8(8 + i, i);
   const before = new Uint8Array(raw.buffer, raw.byteOffset, 3240).slice();
   reboot(d); tap(d, GLO);
-  assert.equal(d.state.leds[14 + WHITE[8]], 1);
-  assert.equal(d.state.leds[14 + WHITE[9]], 0);
-  tap(d, SAVE); strum(d, DM); tap(d, SAVE); d.run(2);
-  assert.equal(stored(d, 0, 1), code(DM)); assert.equal(stored(d, 0, 8), code(DM, 1));
+  assert.ok(WHITE.every(k => !d.state.leds[14 + k]), 'apareceu acorde do Garoa');
+  tap(d, SAVE); assert.equal(d.state.at, 0);
+  strum(d, CM7); tap(d, SAVE); d.run(2); reboot(d);
+  assert.equal(stored(d, 0, 0), code(CM7));
+  for (let n = 1; n < 208; n++) assert.equal(stored(d, n >> 4, n & 15), EMPTY);
   const now = sector(d);
   assert.deepEqual(new Uint8Array(now.buffer, now.byteOffset, 3240), before);
+});
+
+test('GLO+SAVE por 3 segundos limpa todos os bancos; soltar antes desiste', () => {
+  const press = (d, b, on) => { d.c.sim_control(0, b, on); d.run(.05); };
+  for (const [first, second] of [[GLO, SAVE], [SAVE, GLO]]) for (const from of [SONG, CHORDS, BUILD]) {
+    const d = new Device();
+    tap(d, SAVE); strum(d, CM7); tap(d, SAVE); d.turn(6, 1); d.run(.05); strum(d, DM); tap(d, SAVE);
+    d.turn(6, -1); d.run(.05);
+    if (from !== BUILD) tap(d, GLO);
+    if (from === SONG) tap(d, GLO);
+    assert.equal(d.state.mode, from);
+    press(d, first, 1); press(d, second, 1); d.run(2.5); press(d, second, 0); press(d, first, 0); d.run(2);
+    assert.deepEqual([stored(d, 0, 0), stored(d, 1, 0)], [code(CM7), code(DM)], 'apagou cedo demais');
+    press(d, first, 1); press(d, second, 1); d.run(3.2); press(d, first, 0); press(d, second, 0);
+    assert.deepEqual([d.state.mode, d.state.at], [BUILD, 0]);
+    d.run(2); reboot(d);
+    for (let n = 0; n < 208; n++) assert.equal(stored(d, n >> 4, n & 15), EMPTY);
+    tap(d, SAVE); strum(d, DM); tap(d, SAVE); d.run(2);
+    assert.equal(stored(d, 0, 0), code(DM), 'nao gravou depois de limpar');
+  }
 });
 
 test('regravar, apagar, oitava e limite de notas', () => {
