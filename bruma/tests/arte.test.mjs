@@ -14,8 +14,8 @@ test('o aparelho descomprime a capa igual a original', () => {
   d.run(2.7);
   const shown = d.pixels;
   let wrong = 0;
-  /* Fora do titulo e do rodape. */
-  for (let y = 48; y < 224; y++) for (let x = 0; x < 240; x++) {
+  /* Fora do titulo e do rodape, onde pode haver uma dedicatoria. */
+  for (let y = 48; y < 200; y++) for (let x = 0; x < 240; x++) {
     const c = raw[y * 240 + x] * 3;
     if (shown[y * 240 + x] !== pack(colors[c], colors[c + 1], colors[c + 2])) wrong++;
   }

@@ -9,6 +9,15 @@
 #include "art.h"
 #include "fm1_engine_control.h"
 #include <string.h>
+/* Dedicatoria particular, opcional: tools/build-dedication.py. */
+#if __has_include("dedicatoria.inc")
+#include "dedicatoria.inc"
+#define GOOD_NIGHT "BOA NOITE, " DEDICATED_TO
+enum { COVER_MS = 5200 };
+#else
+#define GOOD_NIGHT "BOA NOITE"
+enum { COVER_MS = 3200 };
+#endif
 /* Five columns per glyph, bit 0 at the top. Digits followed by uppercase. */
 static const uint8_t font[36][5] = {
     {0x3e, 0x51, 0x49, 0x45, 0x3e}, {0, 0x42, 0x7f, 0x40, 0},       {0x42, 0x61, 0x51, 0x49, 0x46},
@@ -547,7 +556,7 @@ static void sky_mix(void)
 }
 
 /* --- A Bruma ------------------------------------------------------------- */
-enum { FADE = 16, COVER_MS = 3200, NOTES = 5, FLOOR = 203, FRAME_MS = 90 };
+enum { FADE = 16, NOTES = 5, FLOOR = 203, FRAME_MS = 90 };
 static struct {
     uint8_t now, next, asked, mix, cover, leaving;
     uint32_t tick, tick_ms, touched_ms, pose_ms;
@@ -775,10 +784,26 @@ static void draw_scene(void)
         text(middle - text_width(sound_name[i], 1) / 2, 211, sound_name[i], 1, sky.letter[1][on ? ACCENT : FAINT]);
         if (on) fill(middle - 15, 220, wild.level[i] * 3, 2, sky.letter[1][ACCENT]);
     }
-    centered(228, br.notice ? br.notice : night.asleep ? "BOA NOITE" :
+    centered(228, br.notice ? br.notice : night.asleep ? GOOD_NIGHT :
              view.playing ? night.total_ms ? "SAVE APAGA A TELA" : "REC: HORA DE DORMIR" :
              "PLAY COMECA A CANCAO", 1, sky.letter[1][br.notice ? ACCENT : INK]);
 }
+#ifdef DEDICATED_TO
+/* A assinatura surge e some junto com a capa, em tinta marrom. */
+static void draw_sign(unsigned level)
+{
+    const uint8_t *ink = art_cover_colors[0];
+    int left = (WIDTH - SIGN_W) / 2, top = 234 - SIGN_H;
+    for (int y = paint_top > top ? paint_top : top; y < paint_top + PAINT_ROWS && y < top + SIGN_H; ++y)
+        for (int x = 0; x < SIGN_W; ++x) {
+            int at = (y - top) * SIGN_W + x, a = (sign[at / 2] >> (at & 1 ? 4 : 0) & 15) * (int)level;
+            if (!a) continue;
+            uint16_t *p = &paint_pixels[(y - paint_top) * WIDTH + left + x];
+            int r = *p >> 11 << 3, g = (*p >> 5 & 63) << 2, b = (*p & 31) << 3;
+            *p = pack(r + (ink[0] * 2 / 3 - r) * a / 240, g + (ink[1] * 2 / 3 - g) * a / 240, b + (ink[2] * 2 / 3 - b) * a / 240);
+        }
+}
+#endif
 static void draw_cover(unsigned level)
 {
     const uint8_t *cover = art_cover();
@@ -792,9 +817,14 @@ static void draw_cover(unsigned level)
             unsigned at = (unsigned)row * WIDTH + col;
             paint_pixels[(unsigned)(row - paint_top) * WIDTH + col] = color[cover[at / 2U] >> (at & 1U ? 4 : 0) & 15U];
         }
+#ifdef DEDICATED_TO
+    draw_sign(level);
+#endif
     if (pet.leaving && level < 8U) return;
     centered(14, "BRUMA", 4, color[0]);
+#ifndef DEDICATED_TO
     centered(228, "CANCOES PARA DORMIR", 1, color[0]);
+#endif
 }
 static void draw_dark(void)
 {
@@ -803,7 +833,7 @@ static void draw_dark(void)
     fill(0, paint_top, WIDTH, PAINT_ROWS, 0);
     draw_bruma();
     if (night.total_ms) { line[0] = 0; append(line, (int)minutes_left()); strcat(line, " MIN"); centered(222, line, 1, ink); }
-    if (br.notice) centered(20, br.notice, 1, ink);
+    if (br.notice || night.asleep) centered(20, br.notice ? br.notice : GOOD_NIGHT, 1, ink);
 }
 static void draw(uint32_t now)
 {

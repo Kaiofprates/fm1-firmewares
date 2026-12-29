@@ -100,12 +100,18 @@ FM1_PI32_TOOLCHAIN=/caminho/pi32 tools/build-firmware.sh
 
 O arquivo sai em `build/Bruma-FM1.fwsc`.
 
+**Dedicatória (opcional):** com uma imagem de letra escura em fundo claro, de até 232×32 pixels, a abertura ganha uma assinatura e o fim da noite diz boa noite pelo nome. A imagem e o arquivo gerado ficam fora do git.
+
+```sh
+python3 tools/build-dedication.py NOME art/dedicatoria.png
+```
+
 ## Origem e licença
 
 Derivado do [FM1 Open V14](https://open.m-vave.com/fm1-workbench), em dezembro de 2026, a partir do pacote [Neblina](../neblina/). O aplicativo segue a [GPLv3 com a exceção de ligação do SDK do FM1](LICENSE.md). O SDK binário e as bibliotecas de terceiros têm termos próprios, em [THIRD_PARTY.md](THIRD_PARTY.md).
 
 - **Reescritos:** `app/screen.c`, `app/presets.c`, `app/fm_factory.c` (os quatro timbres da Bruma no lugar dos 128 programas DX7)
 - **Alterados:** `app/project.c`, para não reabrir a última sessão ao ligar; `app/audio_output.c`, para somar a natureza
-- **Novos:** `app/bruma.h`, `app/nature.c`, `app/nature.h`, `app/art.c`, `app/art.h`, `app/art.inc`, `art/`, `preview/`, `tests/`, `tools/build-art.py`, `tools/build-preview.mjs`, `tools/build-firmware.sh`
+- **Novos:** `app/bruma.h`, `app/nature.c`, `app/nature.h`, `app/art.c`, `app/art.h`, `app/art.inc`, `art/`, `preview/`, `tests/`, `tools/build-art.py`, `tools/build-dedication.py`, `tools/build-preview.mjs`, `tools/build-firmware.sh`
 
 Projeto independente, sem vínculo com a M-VAVE.
