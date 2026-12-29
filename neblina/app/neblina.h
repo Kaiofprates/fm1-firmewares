@@ -32,4 +32,13 @@ unsigned nb_scale_note(const struct nb_scene *s, unsigned index);
 /* Tecla preta: acorde do campo harmonico aberto em quatro cordas. */
 void nb_strum(const struct nb_scene *s, unsigned chord, uint8_t notes[4]);
 void nb_voice(unsigned voice, uint8_t patch[156]);
+
+/* Acordes gravados pelo usuario (project.c). Bits 0..26: teclas, a partir do
+ * fa 53; bits 27..31: oitava + 2. O formato e o lugar na flash sao os do Garoa,
+ * que grava 16 composicoes de 8: duas delas formam um banco daqui. */
+enum { NB_BANKS = 13, NB_SLOTS = 16 };
+#define NB_EMPTY 0xffffffffU
+extern uint32_t nb_chords[NB_BANKS][NB_SLOTS];
+void nb_chords_save(void);                   /* grava 1,5 s depois da ultima mudanca */
+int nb_chords_failed(void);
 #endif

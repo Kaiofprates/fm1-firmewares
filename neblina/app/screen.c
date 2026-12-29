@@ -58,7 +58,7 @@ static __attribute__((noinline)) void paint_fill(unsigned x, unsigned y, unsigne
             paint_pixels[(row - paint_top) * (paint_end - paint_x) + col - paint_x] = color;
 }
 static const uint8_t punctuation[][6] = {
-    {0x81,0x7c,4,0x78,4,0x78}, {0x82,0x7f,0x48,0x44,0x44,0x38}, /* m e b das cifras */
+    {0x81,0x7c,4,0x78,4,0x78}, {0x82,0x7f,0x48,0x44,0x44,0x38}, {0x83,0,6,9,9,6}, /* m, b e grau das cifras */
     {45,8,8,8,8,8}, {47,0x60,0x18,6,1,0}, {43,8,8,0x3e,8,8},
     {35,0x14,0x7f,0x14,0x7f,0x14}, {37,0x63,0x13,8,0x64,0x63},
     {62,0x41,0x22,0x14,8,0}, {63,2,1,0x51,9,6},
@@ -139,7 +139,7 @@ static struct {
     uint8_t fog, lead_note;
     uint32_t buttons, keys, blocked, leds, button_leds;
     uint8_t key_note[27];                        /* 255 = solta */
-    uint8_t strum[4], strum_sent, strum_key, strum_channel;
+    uint8_t strum[8], strum_count, strum_sent, strum_key, strum_channel;
     uint32_t strum_ms, boot_ms, notice_ms, restart_ms;
     const char *notice;
 } nb;
@@ -155,6 +155,13 @@ static struct {
     uint8_t chime[CHIME_NOTES], rung, hushed;    /* sino: notas tocadas e soltas */
     uint32_t left_ms, tick_ms, held_ms, chime_ms;
 } pomo;
+/* Acordes gravados: GLO liga as teclas a eles, SAVE monta novos. */
+enum { KEYS_SONG, KEYS_CHORDS, KEYS_BUILD, CHORD_NOTES = 8, CHORD_KEYS = 0x7ffffff };
+static struct {
+    uint8_t mode, bank, at;                      /* at: posicao em destaque ao montar */
+    uint8_t down, taken, erasing;                /* taken: ja gravado, espera soltar tudo */
+    uint32_t mask, sounding, save_ms;            /* montado agora; ultimo que soou */
+} own;
 static struct groove_step cells[GROOVE_STEPS], lead[GROOVE_STEPS];
 static struct groove_view view;
 static unsigned full = 1;                        /* redesenha a tela inteira */
@@ -169,6 +176,16 @@ static int clamp(int value, int low, int high)
 { return value < low ? low : value > high ? high : value; }
 static void say(const char *message)
 { nb.notice = message; nb.notice_ms = fm1_millis(); }
+static void append(char *out, int value, unsigned sign)
+{
+    char digits[6]; unsigned n = 0, v = (unsigned)(value < 0 ? -value : value);
+    out += strlen(out);
+    if (value < 0) *out++ = '-';
+    else if (sign && value) *out++ = '+';
+    do { digits[n++] = (char)('0' + v % 10U); v /= 10U; } while (v);
+    while (n) *out++ = digits[--n];
+    *out = 0;
+}
 static int post(uint8_t command, uint8_t a, uint8_t b, unsigned bytes)
 {
     const uint8_t message[3] = {command, a, b};
@@ -386,6 +403,118 @@ static void pomo_poll(struct fm1_controls *c, uint32_t now)
     chime_poll(now);
 }
 
+/* --- Acordes gravados ---------------------------------------------------- */
+static unsigned chord_notes(uint32_t code, uint8_t notes[CHORD_NOTES])
+{
+    unsigned count = 0;
+    for (unsigned key = 0; key < 27; ++key)
+        if ((code >> key) & 1U) {
+            if (count < CHORD_NOTES) notes[count] = (uint8_t)(29U + key + (code >> 27) * 12U);
+            ++count;
+        }
+    return count;
+}
+/* Cifra das teclas, com a quinta justa opcional; sem cifra, o baixo e "*". */
+static void own_name(uint32_t code, char out[16])
+{
+    static const char root_name[12][3] = {"C", "C#", "D", "E\x82", "E", "F", "F#", "G", "A\x82", "A", "B\x82", "B"};
+    static const struct { char name[7]; uint8_t up[3]; } kinds[] = {
+        {"", {4, 7, 0}}, {"\x81", {3, 7, 0}}, {"7M", {4, 7, 11}}, {"7M(9)", {4, 11, 2}}, {"6/9", {4, 9, 2}},
+        {"\2017", {3, 7, 10}}, {"\2017(9)", {3, 10, 2}}, {"\2016", {3, 7, 9}}, {"7", {4, 7, 10}},
+        {"7(9)", {4, 10, 2}}, {"7(13)", {4, 10, 9}}, {"7(\x82" "9)", {4, 10, 1}}, {"7(4)", {5, 10, 2}},
+        {"\2017(\x82" "5)", {3, 6, 10}}, {"\x83", {3, 6, 9}}, {"(9)", {4, 7, 2}}, {"\201(9)", {3, 7, 2}},
+        {"4", {5, 7, 0}}, {"5", {7, 7, 0}}};
+    unsigned notes = 0, bass = 12;
+    strcpy(out, "-");
+    for (unsigned key = 0; key < 27; ++key)
+        if ((code >> key) & 1U) {
+            unsigned n = (key + 5U) % 12U;       /* a tecla 0 e um fa */
+            if (bass == 12) bass = n;
+            notes |= 0x1001U << n;
+        }
+    if (bass == 12) return;
+    for (unsigned r = 0; r < 12; ++r) {
+        unsigned root = (bass + r) % 12U, have = (notes >> root) & 0xfffU;
+        for (unsigned k = 0; k < sizeof kinds / sizeof kinds[0]; ++k) {
+            unsigned want = 1;
+            for (unsigned i = 0; i < 3; ++i) want |= 1U << kinds[k].up[i];
+            /* Triades e o "5" precisam da quinta para ter nome. */
+            unsigned loose = kinds[k].up[2] ? 0xf7fU : 0xfffU;
+            if ((want ^ have) & loose) continue;
+            strcpy(out, root_name[root]); strcat(out, kinds[k].name);
+            return;
+        }
+    }
+    strcpy(out, root_name[bass]);
+    if (notes & (notes - 1U) & 0xfffU) strcat(out, "*");
+}
+static void own_seek(void)
+{
+    for (unsigned i = 0; i < NB_SLOTS; ++i)
+        if (nb_chords[own.bank][i] == NB_EMPTY) { own.at = (uint8_t)i; return; }
+}
+static void own_mode(unsigned mode)
+{
+    release_keys();
+    own.mode = (uint8_t)mode;
+    own.mask = 0; own.down = own.taken = own.erasing = 0;
+    nb.notice = NULL; full = 1;
+}
+/* Antes dos outros controles, como o pomodoro. */
+static void own_poll(struct fm1_controls *c, uint32_t now)
+{
+    uint32_t pressed = c->buttons & ~nb.buttons;
+    if (pressed & BUTTON(GLO)) own_mode(own.mode == KEYS_CHORDS ? KEYS_SONG : KEYS_CHORDS);
+    else if ((pressed & BUTTON(SAVE)) && own.mode != KEYS_BUILD) { own_mode(KEYS_BUILD); own_seek(); }
+    else if (pressed & BUTTON(SAVE)) {
+        /* Com o acorde na mao vale o que esta apertado; senao, o ultimo tocado. */
+        uint32_t held = c->keys & ~nb.blocked & CHORD_KEYS;
+        uint32_t code = own.taken ? 0 : held ? held | (uint32_t)(nb.octave + 2) << 27 : own.mask;
+        uint8_t notes[CHORD_NOTES];
+        if (!code) { own.erasing = 1; own.save_ms = now; }
+        else if (chord_notes(code, notes) > CHORD_NOTES) say("NO MAXIMO 8 NOTAS");
+        else {
+            nb_chords[own.bank][own.at] = code;
+            nb_chords_save();
+            say(own.at == NB_SLOTS - 1U ? "GRAVADO: PRESETS TROCA O BANCO" : "GRAVADO");
+            if (own.at < NB_SLOTS - 1U) ++own.at;
+            own.mask = 0; own.taken = 1;
+        }
+    }
+    /* Sem acorde montado: um toque volta a tocar, segurar apaga a posicao. */
+    if (own.erasing && !(c->buttons & BUTTON(SAVE))) own_mode(KEYS_CHORDS);
+    else if (own.erasing && now - own.save_ms >= HOLD_MS) {
+        own.erasing = 0;
+        if (nb_chords[own.bank][own.at] != NB_EMPTY) {
+            nb_chords[own.bank][own.at] = NB_EMPTY;
+            nb_chords_save();
+        }
+        say("POSICAO APAGADA");
+    }
+    if (!own.mode) return;
+    if (c->encoders[6]) {
+        release_keys();
+        own.bank = (uint8_t)clamp((int)own.bank + (c->encoders[6] > 0 ? 1 : -1), 0, NB_BANKS - 1);
+        own.at = 0; own_seek();
+        c->encoders[6] = 0;
+    }
+    if (own.mode == KEYS_BUILD && c->encoders[1]) {
+        own.at = (uint8_t)clamp((int)own.at + c->encoders[1], 0, NB_SLOTS - 1);
+        c->encoders[1] = 0;
+    }
+}
+/* Junta as notas tocadas ate todas as teclas subirem. */
+static void own_collect(uint32_t keys)
+{
+    uint32_t held = keys & ~nb.blocked & CHORD_KEYS;
+    if (!held) own.down = own.taken = 0;
+    else if (!own.taken) {
+        if (!own.down) own.mask = 0;
+        own.mask = (own.mask & CHORD_KEYS) | held | (uint32_t)(nb.octave + 2) << 27;
+        own.down = 1;
+    }
+}
+
 /* --- Painel -------------------------------------------------------------- */
 static void play_keys(uint32_t keys, uint32_t now)
 {
@@ -398,7 +527,27 @@ static void play_keys(uint32_t keys, uint32_t now)
     if (nb.strum_key != 255 && !(keys & (1U << nb.strum_key))) release_strum();
     nb.blocked &= keys;
     pressed &= ~nb.blocked;
-    for (unsigned i = 0; i < NB_KEYS; ++i)
+    if (own.mode == KEYS_BUILD) {
+        for (unsigned key = 0; key < 27; ++key)
+            if (pressed & (1U << key)) {
+                uint8_t note = (uint8_t)(53 + (int)key + nb.octave * 12);
+                if (post(0x90, note, 90, 3)) nb.key_note[key] = note;
+            }
+        own_collect(keys);
+        return;
+    }
+    for (unsigned i = 0; own.mode == KEYS_CHORDS && i < NB_SLOTS; ++i)
+        if (pressed & (1U << white_keys[i])) {
+            uint32_t code = nb_chords[own.bank][i];
+            if (code == NB_EMPTY) { say("VAZIO: SAVE MONTA UM ACORDE"); continue; }
+            release_strum();
+            unsigned count = chord_notes(code, nb.strum);
+            nb.strum_count = (uint8_t)(count < CHORD_NOTES ? count : CHORD_NOTES);
+            nb.strum_key = white_keys[i]; nb.strum_ms = now;
+            nb.strum_channel = NB_LEAD;          /* K2 escolhe o timbre */
+            own.sounding = code;
+        }
+    for (unsigned i = 0; own.mode == KEYS_SONG && i < NB_KEYS; ++i)
         if (pressed & (1U << white_keys[i])) {
             unsigned note = nb_scale_note(&nb.scene, i) + (unsigned)(nb.octave * 12);
             if (note > 127) continue;
@@ -409,15 +558,23 @@ static void play_keys(uint32_t keys, uint32_t now)
         if (pressed & (1U << black_keys[i])) {
             release_strum();
             nb_strum(&nb.scene, i % NB_STRUM, nb.strum);
-            nb.strum_key = black_keys[i];
+            nb.strum_key = black_keys[i]; nb.strum_count = 4;
             nb.strum_ms = now;
             /* Sem a camada de guitarra, o acorde sai no timbre da melodia. */
             nb.strum_channel = nb.layers & (1U << NB_GUITAR) ? NB_GUITAR : NB_LEAD;
         }
     /* A mao desce pelas cordas: 28 ms entre uma e outra. */
     if (nb.strum_key != 255)
-        while (nb.strum_sent < 4 && now - nb.strum_ms >= nb.strum_sent * 28U)
+        while (nb.strum_sent < nb.strum_count && now - nb.strum_ms >= nb.strum_sent * 28U)
             if (!post((uint8_t)(0x90U + nb.strum_channel), nb.strum[nb.strum_sent++], 84, 3)) break;
+}
+/* Com a grade de acordes na tela, os knobs respondem no rodape. */
+static void say_value(const char *name, int value, const char *unit)
+{
+    static char message[24];
+    if (!own.mode) return;
+    strcpy(message, name); append(message, value, 0); strcat(message, unit);
+    say(message);
 }
 static void toggle_layer(unsigned layer)
 {
@@ -444,6 +601,7 @@ static void controls(const struct fm1_controls *c, uint32_t now)
         release_keys();
         (void)post(0xff, 0, 0, 1);
         pomo_reset(); nb.night = 0;
+        own_mode(KEYS_SONG); own.bank = 0;
         nb.ready = 0; nb.keys = c->keys; nb.blocked = c->keys;
         say("TUDO RECOMECADO");
         return;
@@ -477,14 +635,19 @@ static void controls(const struct fm1_controls *c, uint32_t now)
             nb_voice(voice, patch);
             if (!groove_fm_import(NB_LEAD, patch)) nb.voice = (uint8_t)voice;
         }
+        if (own.mode) say(nb.voice ? "TIMBRE SUSSURRO" : "TIMBRE GUITARRA");
     }
-    if (c->encoders[4]) set_fog(c->encoders[4]);
+    if (c->encoders[4]) { set_fog(c->encoders[4]); say_value("NEBLINA ", nb.fog * 10, "%"); }
     if (c->encoders[5]) {
         nb.tempo = (int8_t)clamp(nb.tempo + c->encoders[5] * 2, 60 - (int)nb_bpm(nb.scene.song), 40);
         set_tempo();
+        say_value("", (int)nb_bpm(nb.scene.song) + nb.tempo, " BPM");
     }
     for (unsigned layer = 0; layer < NB_LAYERS; ++layer)
         if (pressed & BUTTON(layer_button[layer])) toggle_layer(layer);
+    if (own.mode == KEYS_BUILD && (pressed & (BUTTON(OCT_DOWN) | BUTTON(OCT_UP)))) {
+        release_keys(); own.mask = 0; own.down = 0; /* um acorde, uma oitava */
+    }
     if (pressed & BUTTON(OCT_DOWN)) nb.octave = (int8_t)clamp(nb.octave - 1, -1, 1);
     if (pressed & BUTTON(OCT_UP)) nb.octave = (int8_t)clamp(nb.octave + 1, -1, 1);
     if (pressed & BUTTON(SEQ)) {
@@ -500,7 +663,12 @@ static void leds(void)
     uint32_t bits = nb.strum_key != 255 ? 1U << nb.strum_key : 0;
     for (unsigned i = 0; i < 27; ++i) if (nb.key_note[i] != 255) bits |= 1U << i;
     /* As teclas mostram a melodia: da para aprender olhando. */
-    if (nb.lead_note)
+    if (own.mode == KEYS_BUILD) bits |= own.mask & CHORD_KEYS;
+    else if (own.mode) {
+        /* Acesas: posicoes com acorde. A que esta tocando apaga. */
+        for (unsigned i = 0; i < NB_SLOTS; ++i)
+            if (nb_chords[own.bank][i] != NB_EMPTY) bits ^= 1U << white_keys[i];
+    } else if (nb.lead_note)
         for (unsigned i = 0; i < NB_KEYS; ++i)
             if (nb_scale_note(&nb.scene, i) + (unsigned)(nb.octave * 12) == nb.lead_note)
                 bits |= 1U << white_keys[i];
@@ -510,6 +678,7 @@ static void leds(void)
     nb.leds = bits;
     bits = (view.playing ? BUTTON(PLAY) : 0) | (nb.night ? BUTTON(SEQ) : 0) |
            (nb.scene.improvise ? BUTTON(ARP) : 0) |
+           (own.mode ? BUTTON(GLO) : 0) | (own.mode == KEYS_BUILD ? BUTTON(SAVE) : 0) |
            (pomo.phase && (!pomo.paused || !(fm1_millis() / 500U & 1U)) ? BUTTON(REC) : 0) |
            (nb.octave < 0 ? BUTTON(OCT_DOWN) : nb.octave > 0 ? BUTTON(OCT_UP) : 0);
     for (unsigned i = 0; i < NB_LAYERS; ++i)
@@ -524,16 +693,6 @@ static void leds(void)
 #ifdef FM1_HOST_TEST
 static char web_knobs[4][2][16];
 #endif
-static void append(char *out, int value, unsigned sign)
-{
-    char digits[6]; unsigned n = 0, v = (unsigned)(value < 0 ? -value : value);
-    out += strlen(out);
-    if (value < 0) *out++ = '-';
-    else if (sign && value) *out++ = '+';
-    do { digits[n++] = (char)('0' + v % 10U); v /= 10U; } while (v);
-    while (n) *out++ = digits[--n];
-    *out = 0;
-}
 /* Tudo o que a tela mostra, copiado uma vez por quadro. */
 enum { TOP, PET, CHORD, BAR, TILES, KNOBS, FOOT, REGIONS };
 static uint32_t drawn[REGIONS];
@@ -613,6 +772,22 @@ static void draw_cover(void)
     if (cover) paint_art(0, 0, ART_COVER, ART_COVER, cover, cover, 0, pet.cover - 1U);
     else paint_fill(0, 0, 240, 240, BACK);
 }
+static unsigned grid_shown(void) { return own.mode && !pomo.held; }
+static void draw_grid(void)
+{
+    char name[16];
+    paint_fill(0, 164, 240, 58, BACK);
+    for (unsigned i = 0; i < NB_SLOTS; ++i) {
+        uint32_t code = nb_chords[own.bank][i];
+        unsigned x = 8 + i % 4U * 56U, y = 165 + i / 4U * 14U, filled = code != NB_EMPTY;
+        unsigned here = own.mode == KEYS_BUILD ? i == own.at : nb.strum_key == white_keys[i];
+        uint16_t face = !here ? BACK : own.mode == KEYS_BUILD ? EMBER : GRAY(220);
+        if (here) paint_fill(x - 3, y, 54, 13, face);
+        if (filled) own_name(code, name);
+        else { name[0] = 0; append(name, (int)i + 1, 0); }
+        text(x, y + 3, name, 1, here ? BACK : filled ? GRAY(230) : GRAY(70), face);
+    }
+}
 static void draw_region(unsigned region)
 {
     char line[40];
@@ -643,6 +818,13 @@ static void draw_region(unsigned region)
             nb_chord_name(&nb.scene, frame.bar, line);
             text(8, 74, line, strlen(line) > 3 ? 3 : 4, GRAY(240), BACK);
         }
+        if (own.mode) {
+            own_name(own.mode == KEYS_BUILD ? own.mask : own.sounding, line);
+            text(8, 118, line, 2, EMBER, BACK);
+            strcpy(line, "BANCO "); append(line, own.bank + 1, 0); strcat(line, "/"); append(line, NB_BANKS, 0);
+            text(8, 140, line, 1, GRAY(130), BACK);
+            return;
+        }
         for (unsigned i = 0; i < NB_LAYERS; ++i) {
             unsigned on = (nb.layers >> i) & 1U, here = (nb.scene.layers >> i) & 1U;
             paint_fill(8 + i * 16U, 126, 12, 4, on ? here ? GRAY(200) : GRAY(90) : GRAY(32));
@@ -652,6 +834,8 @@ static void draw_region(unsigned region)
         paint_fill(8, 158, 224, 2, GRAY(48));
         if (pomo.phase) paint_fill(8, 158, frame.gone, 2, EMBER);
         else if (view.playing) paint_fill(8, 158, (frame.step + 1U) * 7U / 2U, 2, GRAY(220));
+    } else if (region >= TILES && region <= KNOBS && grid_shown()) {
+        if (region == KNOBS) draw_grid();
     } else if (region == TILES) {
         paint_fill(0, 164, 240, 16, BACK);
         for (unsigned i = 0; i < NB_BARS; ++i) {
@@ -672,6 +856,10 @@ static void draw_region(unsigned region)
         paint_fill(0, 226, 240, 14, BACK);
         text(8, 229, nb.notice ? nb.notice :
              pomo.held ? "GIRE K1, K2 OU K3" :
+             nb_chords_failed() ? "NAO GRAVOU: TENTANDO DE NOVO" :
+             own.mode == KEYS_CHORDS ? "SAVE MONTA  PRESETS BANCO  GLO SAI" :
+             own.mode && own.mask ? "SAVE GRAVA NA POSICAO MARCADA" :
+             own.mode ? "TOQUE UM ACORDE E APERTE SAVE" :
              pomo.paused ? "REC CONTINUA  SEGURE: CANCELA" :
              pomo.phase ? "REC PAUSA  SEGURE: CANCELA" :
              view.playing ? "BRANCAS: MELODIA  PRETAS: ACORDES" :
@@ -718,13 +906,21 @@ static void draw(uint32_t now)
 #endif
     uint32_t scene = mix(2166136261U, &nb.scene, sizeof nb.scene) * 31U + nb.form;
     const uint32_t clock = pomo.phase ? (frame.seconds * 8U + pomo.done) * 8U + pomo.phase * 2U + pomo.paused : 0;
+    uint32_t mine = 0;
+    if (own.mode)
+        mine = mix(mix(1U + own.mode, nb_chords[own.bank], sizeof nb_chords[0]),
+                   own.mode == KEYS_BUILD ? &own.mask : &own.sounding, 4) * 31U +
+               own.bank * 32U + own.at + nb.strum_key * 512U;
+    static uint8_t grid;
+    if (grid != grid_shown()) { grid = (uint8_t)grid_shown(); full = 1; }
     const uint32_t state[REGIONS] = {
         scene * 2U + nb.night, pet.tick,
-        ((scene * 31U + nb.layers) * 8U + frame.bar) * 31U + clock,
+        ((scene * 31U + nb.layers) * 8U + frame.bar) * 31U + clock + mine,
         pomo.phase ? 256U + frame.gone : view.playing ? frame.step + 1U : 0,
-        scene * 8U + frame.bar, mix(1U + pomo.held, frame.knob, sizeof frame.knob),
+        scene * 8U + frame.bar, mix(1U + pomo.held, frame.knob, sizeof frame.knob) + mine,
         nb.notice ? mix(3U, nb.notice, (unsigned)strlen(nb.notice)) :
-            view.playing + 2U * (pomo.phase != 0) + 4U * pomo.paused + 8U * pomo.held};
+            view.playing + 2U * (pomo.phase != 0) + 4U * pomo.paused + 8U * pomo.held +
+            16U * own.mode + 64U * (own.mask != 0) + 128U * (nb_chords_failed() != 0)};
     paint_priority = 0;
     if (pet.cover) {
         if (full || drawn[PET] != pet.cover) { drawn[PET] = pet.cover; draw_cover(); }
@@ -783,6 +979,7 @@ void groove_screen_init(void)
     memset(nb.key_note, 255, sizeof nb.key_note);
     nb.strum_key = 255; nb.layers = ALL; nb.fog = NB_FOG;
     pomo_reset();
+    memset(&own, 0, sizeof own);
     memset(&view, 0, sizeof view);
     memset(&pet, 0, sizeof pet);
     pet.cover = 1; pet.glow = 13;
@@ -828,6 +1025,7 @@ void groove_screen_control(void)
     if (nb.ready) {
         conduct();
         pomo_poll(&c, now);
+        own_poll(&c, now);
         controls(&c, now);
         groove_get_view(NB_LEAD, 0, &view);
     }
@@ -872,6 +1070,7 @@ int groove_screen_web_step(unsigned step, unsigned toggle) { (void)step; (void)t
 void groove_screen_snapshot(uint8_t state[8])
 {
     memset(state, 0, 8);
+    state[0] = (uint8_t)(own.mode | own.at << 2);
     state[1] = nb.scene.song; state[3] = nb.form; state[4] = nb.lead_note;
     state[5] = (uint8_t)(pomo.phase | pomo.paused << 2 | pomo.done << 4);
     state[6] = (uint8_t)((pomo.left_ms + MINUTE - 1U) / MINUTE);
