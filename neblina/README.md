@@ -8,7 +8,7 @@ Firmware para o M-VAVE FM-1 com um único propósito: tocar melodias de dream po
 
 Aperte **PLAY** e ele toca. São oito músicas originais, cada uma com abertura, partes A e B e um trecho suspenso. As teclas tocam por cima, sempre na escala da música.
 
-> **Ainda não foi testado em um FM-1 de verdade.** Ele compila, passa nas verificações do SDK e nos testes do simulador. Faça um backup completo do aparelho antes de gravar.
+> O tocador já roda em um FM-1 de verdade. Os acordes gravados, a parte mais nova, passaram só nos testes do simulador. Faça um backup completo do aparelho antes de gravar.
 
 ## Controles
 
@@ -28,7 +28,32 @@ Aperte **PLAY** e ele toca. São oito músicas originais, cada uma com abertura,
 | Teclas brancas | Notas da escala; os LEDs acompanham a melodia |
 | Teclas pretas | Acordes dedilhados |
 | REC | Inicia, pausa e continua o pomodoro; segurar cancela |
-| HOME + PLAY | Recomeça do zero |
+| GLO | Liga e desliga os seus acordes nas teclas brancas |
+| SAVE | Monta e grava acordes |
+| HOME + PLAY | Recomeça do zero, sem apagar os acordes |
+
+## Seus acordes
+
+![Montar um acorde, gravar, tocar sobre a banda e junto do pomodoro](art/acordes.png)
+
+São 208 lugares: 13 bancos de 16 acordes, um por tecla branca. A cifra é reconhecida sozinha; quando não há nome, aparece o baixo com um asterisco.
+
+**Gravar**
+
+1. Aperte **SAVE**. A primeira posição vazia fica marcada.
+2. Toque o acorde, com até 8 notas, segurando ou soltando. OCT − e OCT + mudam a oitava.
+3. Aperte **SAVE** de novo. O acorde é gravado e a marca avança.
+
+**Tocar:** aperte **GLO** e use as teclas brancas. As que têm acorde ficam acesas. As pretas continuam com os acordes da música.
+
+- **PRESETS** troca o banco. **ALGORITHM** move a marca enquanto você monta; gravar por cima substitui.
+- **Apagar:** com a posição marcada e nenhum acorde montado, segure SAVE por 1,5 segundo.
+- **Sair:** SAVE sem acorde, ou GLO, volta a tocar. GLO de novo volta às teclas da música.
+- **Som:** K2 escolhe o timbre. Os acordes soam como foram gravados, sem seguir a mudança de tom.
+
+Espere dois segundos depois do último SAVE antes de desligar: é quando os acordes vão para a memória.
+
+O formato é o mesmo do Garoa. As composições 1 e 2 dele aparecem no banco 1, as 3 e 4 no banco 2, até o banco 8. Se você voltar ao Garoa e gravar algo nele, os bancos 9 a 13 se perdem.
 
 ## Pomodoro
 
@@ -66,7 +91,7 @@ Elas ficam em `app/presets.c`, com uma letra por colcheia e um acorde por compas
 2. Grave `Neblina-FM1.fwsc` com o M-UPGRADE, com o aparelho sempre na energia.
 3. Para voltar, grave o firmware original pelo mesmo caminho ou restaure o backup.
 
-A Neblina não abre nem altera os projetos guardados no aparelho. O que você muda nela também não é salvo: ao ligar, ela volta ao começo.
+A Neblina não abre nem altera os projetos guardados no aparelho. Só os seus acordes são salvos; o resto volta ao começo ao ligar.
 
 ## Compilar
 
@@ -101,7 +126,7 @@ O arquivo sai em `build/dx7/generated/FM1_OFFICIAL_OPEN.fwsc`.
 Derivado do [FM1 Open V14](https://open.m-vave.com/fm1-workbench), em dezembro de 2026. O aplicativo segue a [GPLv3 com a exceção de ligação do SDK do FM1](LICENSE.md). O SDK binário e as bibliotecas de terceiros têm termos próprios, em [THIRD_PARTY.md](THIRD_PARTY.md).
 
 - **Reescritos:** `app/screen.c`, `app/presets.c`
-- **Alterado:** `app/project.c`, para não reabrir a última sessão ao ligar
+- **Alterado:** `app/project.c`, para não reabrir a última sessão ao ligar e para guardar os acordes
 - **Novos:** `app/neblina.h`, `app/art.c`, `app/art.h`, `app/art.inc`, `art/`, `preview/`, `tests/`, `tools/build-art.py`, `tools/build-preview.mjs`, `tools/build-firmware.sh`
 - **Retirados:** os testes e o README em chinês do original
 

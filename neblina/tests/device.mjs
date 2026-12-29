@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const wasm = new WebAssembly.Module(readFileSync(new URL('../build/preview/neblina.wasm', import.meta.url)));
-export const PLAY = 12, HOME = 8, ARP = 10, SEQ = 11, REC = 13, EDIT = 6, LAYERS = [6, 2, 3, 4, 5];
+export const PLAY = 12, HOME = 8, ARP = 10, SEQ = 11, REC = 13, GLO = 7, SAVE = 9, OCT_UP = 1, EDIT = 6, LAYERS = [6, 2, 3, 4, 5];
 export const SONGS = 8, STEPS = 64;
 export class Device {
   constructor() {
@@ -23,7 +23,7 @@ export class Device {
   turn(encoder, delta) { this.c.sim_control(2, encoder, delta); }
   get state() {
     const s = new Uint8Array(this.c.memory.buffer, this.c.sim_state(), 225);
-    return { song: s[1], form: s[3], note: s[4],
+    return { song: s[1], mode: s[0] & 3, at: s[0] >> 2, form: s[3], note: s[4],
       phase: s[5] & 3, paused: s[5] >> 2 & 1, done: s[5] >> 4, minutes: s[6], playing: s[14], step: s[15], tempo: s[18] | s[19] << 8, leds: s.slice(168, 209) };
   }
   /* Projeto vivo: 4 bytes por passo (nota, intensidade, acorde e ligadura). */

@@ -3,9 +3,11 @@
  * preserve valid version-1 entries before rewriting their project records;
  * defer edit checkpoints until allocation succeeds; reject tuned saves that
  * overlap a legacy sample bank before changing Flash.
- * NEBLINA, dezembro de 2026: nao reabre a ultima sessao do usuario ao ligar. */
+ * NEBLINA, dezembro de 2026: nao reabre a ultima sessao do usuario ao ligar;
+ * guarda os acordes gravados no fim do setor de afinacao. */
 #include "instrument.h"
 #include "tuning_hook.h"
+#include "neblina.h"
 #include "fm_patch.h"
 #include <stddef.h>
 #include <stdlib.h>
@@ -161,7 +163,7 @@ struct tuning_entry { uint32_t key; struct groove_tuning t[GROOVE_TRACKS]; uint3
 /* Optional tail leaves every existing tuning entry at its original offset. */
 enum { SESSION_MAGIC = 0x31534d46U };
 struct session_settings { uint32_t magic; uint8_t role[8], channel[8]; uint32_t crc; };
-struct tuning_sector { uint32_t magic, version; struct tuning_entry entry[GROOVE_PROJECT_SLOTS]; struct session_settings session; };
+struct tuning_sector { uint32_t magic, version; struct tuning_entry entry[GROOVE_PROJECT_SLOTS]; struct session_settings session; uint8_t garoa_v2[8]; uint32_t chords[NB_BANKS][NB_SLOTS]; };
 struct tuning_block { uint32_t magic; struct groove_tuning t[GROOVE_TRACKS]; uint32_t crc; };
 _Static_assert(sizeof(struct groove_tuning) == 24, "tuning table layout");
 _Static_assert(sizeof(struct tuning_entry) == 200, "tuning entry layout");
@@ -767,6 +769,51 @@ static int session_settings_save(void)
     }
     free(s); return r;
 }
+/* NEBLINA: so os acordes mudam; afinacoes e sessao do setor ficam como estao. */
+uint32_t nb_chords[NB_BANKS][NB_SLOTS];
+static uint32_t chords_changed;
+static uint8_t chords_pending, chords_dirty, chords_error;
+void nb_chords_save(void) { chords_dirty = 1; chords_changed = fm1_millis(); }
+int nb_chords_failed(void) { return chords_error; }
+static int chords_load(void)
+{
+    int r = tuning_blocked(); if (r) return r < 0 ? r : 0;
+    uint32_t address, magic; r = tuning_location(&address);
+    if (!r) r = fm1_flash_read(address,&magic,sizeof magic);
+    if (r || magic != TUNING_MAGIC) return r;
+    r = fm1_flash_read(address + offsetof(struct tuning_sector,chords),nb_chords,sizeof nb_chords);
+    for (unsigned b = 0; b < NB_BANKS; ++b)
+        for (unsigned i = 0; i < NB_SLOTS; ++i)
+            if (r || !(nb_chords[b][i] & 0x7ffffffU) || nb_chords[b][i] >> 27 > 4U) nb_chords[b][i] = NB_EMPTY;
+    return r;
+}
+static int chords_commit(void)
+{
+    int r = tuning_blocked(); if (r) return r < 0 ? r : GROOVE_PROJECT_TUNING_SPACE;
+    r = tuning_upgrade(); if (!r) r = recover_staging(); if (r) return r;
+    struct tuning_sector *s = malloc(sizeof *s); if (!s) return GROOVE_PROJECT_MEMORY;
+    r = fm1_flash_read(GROOVE_TUNING_OFFSET,s,sizeof *s);
+    if (!r) {
+        if (s->magic != TUNING_MAGIC || s->version != TUNING_VERSION) {
+            memset(s,0xff,sizeof *s); s->magic=TUNING_MAGIC; s->version=TUNING_VERSION;
+        }
+        if (memcmp(s->chords,nb_chords,sizeof nb_chords)) {
+            memcpy(s->chords,nb_chords,sizeof nb_chords); r=tuning_commit(s);
+        }
+    }
+    free(s); return r;
+}
+static void chords_poll(void)
+{
+    if (chords_pending) {
+        if (chords_load() == FM1_FLASH_BUSY) return;
+        chords_pending = 0;
+    }
+    if (!chords_dirty || fm1_millis() - chords_changed < 1500U) return;
+    int r = chords_commit();
+    if (!r) chords_dirty = chords_error = 0;
+    else { chords_changed = fm1_millis(); if (r != FM1_FLASH_BUSY) chords_error = 1; }
+}
 int groove_settings_track(unsigned track, unsigned parameter, int delta)
 {
     if (track >= 8 || parameter > 1) return GROOVE_PROJECT_INVALID;
@@ -787,12 +834,15 @@ void groove_project_init(void)
      * os projetos e preferencias que outro firmware deixou gravados. */
     restore_pending = 0;
     session_pending = 0; session_dirty = 0;
+    memset(nb_chords, 0xff, sizeof nb_chords);
+    chords_pending = 1; chords_dirty = chords_error = 0;
     role_pending = 2;
     settings_dirty = 0;
     settings_result = 0;
 }
 void groove_project_poll(void)
 {
+    chords_poll();
     if (restore_pending == 2) {
         unsigned sector = SETTINGS_SECTOR;
         uint32_t generation = 0;
